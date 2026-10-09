@@ -27,13 +27,27 @@ import tempfile
 
 DEFAULT_HOOK = os.path.expanduser("~/.claude/hooks/llm-tools-guard.py")
 
-# The range-read rule asks the filesystem how long a file is, so its cases
-# need a real one. 12 lines: short enough that a "small" range still covers
-# it, which is the case the flat line cap alone cannot catch.
-_fd, FIXTURE = tempfile.mkstemp(prefix="guard-fixture-", suffix=".txt")
-with os.fdopen(_fd, "w") as _fh:
-    _fh.write("".join(f"line {i}\n" for i in range(1, 13)))
-atexit.register(lambda: os.path.exists(FIXTURE) and os.unlink(FIXTURE))
+
+def _fixture(lines, width=0):
+    """A real file of `lines` lines; the range-read and cat rules ask the
+    filesystem how long a file is. Forward slashes, because the hook reads
+    paths the way bash does, where `C:\\x` loses its backslashes."""
+    fd, path = tempfile.mkstemp(prefix="guard-fixture-", suffix=".txt")
+    with os.fdopen(fd, "w") as fh:
+        fh.write("".join(f"line {i}{'x' * width}\n" for i in range(1, lines + 1)))
+    atexit.register(lambda: os.path.exists(path) and os.unlink(path))
+    return path.replace("\\", "/")
+
+
+# 12 lines: short enough that a "small" range still covers it, which is the
+# case the flat line cap alone cannot catch — and, since the short-file
+# rule, short enough that reading all of it is allowed.
+FIXTURE = _fixture(12)
+# The short-file boundary: 60 lines is the most a whole-file read may be.
+FIX60 = _fixture(60)
+FIX61 = _fixture(61)
+# Few lines, many bytes: line count alone must not make it "short".
+FIXWIDE = _fixture(10, width=2000)
 
 
 def load(name, path):
@@ -138,9 +152,38 @@ CORPUS = [
     ("git log -5", "Bash", "DENY", "count without --oneline", None),
     ("git diff --stat -p", "Bash", "DENY", "-p re-enables patch text", None),
     ("git grep foo", "Bash", "DENY", "git grep", None),
-    ("cat README.md", "Bash", "DENY", "plain cat", None),
+    (f"cat {FIX61}", "Bash", "DENY", "cat of a file over the line cap", None),
+    ("cat nonexistent-file.md", "Bash", "DENY", "cat of an unmeasurable file", None),
     ("Select-String foo *.py", "PowerShell", "DENY", "plain Select-String", None),
     ("Get-Content x.txt", "PowerShell", "DENY", "unbounded Get-Content", None),
+
+    # --- short whole-file reads: the deny costs more than the dump --------
+    # docs/known-issues/guard-denials-cost-a-round-trip.md: a deny re-reads
+    # the whole context (~21k input-token equivalents), so blocking a file
+    # of <= 60 lines (and <= 8 KB) costs more than it saves.
+    (f"cat {FIXTURE}", "Bash", "ALLOW", "cat of a short file", "loosen"),
+    (f"cat {FIX60}", "Bash", "ALLOW", "cat at the 60-line boundary", "loosen"),
+    (f"cat -n {FIXTURE}", "Bash", "ALLOW", "cat with a flag", "loosen"),
+    (f"cat {FIXWIDE}", "Bash", "DENY", "few lines but over the byte cap", None),
+    (f"cat {FIXTURE} {FIX60}", "Bash", "DENY",
+     "two short files: the rule is one file", None),
+    (f"cat {FIXTURE} && cat {FIX61}", "Bash", "DENY",
+     "one short cat doesn't vouch for a long one", None),
+    (f"cat {os.path.dirname(FIXTURE)}/guard-fixture-*.txt", "Bash", "DENY",
+     "a glob can expand to many files", None),
+    (f"cd {os.path.dirname(FIXTURE)} && cat {os.path.basename(FIXTURE)}",
+     "Bash", "ALLOW", "relative path resolved against the cd target", "loosen"),
+    (f"cd {os.path.dirname(FIXTURE)} && cat {os.path.basename(FIX61)}",
+     "Bash", "DENY", "cd target resolved, file long", None),
+    (f"cd /no/such/dir && cat {os.path.basename(FIXTURE)}", "Bash", "DENY",
+     "unresolvable cd target: unmeasurable", None),
+    (f"ssh host '\ncat {FIXTURE}'", "Bash", "DENY",
+     "an ssh payload's file is on another host: never measured here", None),
+    (f"Get-Content {FIXTURE} -Raw", "PowerShell", "ALLOW",
+     "Get-Content of a short file (cat is its alias)", "loosen"),
+    (f"cat {FIXTURE}", "PowerShell", "ALLOW", "cat of a short file in PowerShell", "loosen"),
+    (f"gc {FIX61}", "PowerShell", "DENY", "Get-Content of a long file", None),
+
 
     # --- sgrep --plain is a pipe stage, not a reading mode ---------------
     ("sgrep --plain PATCH dev.log", "Bash", "DENY",
@@ -202,28 +245,53 @@ CORPUS = [
 
     # --- range reads that are whole-file dumps in disguise ----------------
     # The 2026-09-11 session's five real bypasses, plus the shapes around
-    # them. FIXTURE is 12 lines, so a range ending at or past 12 covers it.
+    # them. A whole-file read of a short file (<= 60 lines) is allowed since
+    # the round-trip issue, so the whole-file cases run on FIX61: a range of
+    # 49-60 lines from line 1 covers 80%+ of it while staying under the cap.
     (f"sed -n 1,163p {FIXTURE}", "Bash", "DENY",
-     "range past the file's length", "tighten"),
-    (f"sed -n 1,12p {FIXTURE}", "Bash", "DENY",
-     "range covering exactly the whole file", "tighten"),
-    (f"sed -n '1,12p' {FIXTURE}", "Bash", "DENY",
+     "range past the file's length: over the cap, however short the file",
+     "tighten"),
+    (f"sed -n 1,60p {FIX61}", "Bash", "DENY",
+     "range covering all but the last line of a 61-line file", "tighten"),
+    (f"sed -n '1,60p' {FIX61}", "Bash", "DENY",
      "quoted script: masking must not hide the range", "tighten"),
-    (f"sed -n 1,$p {FIXTURE}", "Bash", "DENY", "open-ended sed range", "tighten"),
-    (f"sed 's/a/b/' {FIXTURE}", "Bash", "DENY",
+    (f"sed -n '1,$p' {FIX61}", "Bash", "DENY", "open-ended sed range", "tighten"),
+    (f"sed -n 1,$p {FIXTURE}", "Bash", "DENY",
+     "unquoted $p: the words don't show what sed gets", "tighten"),
+    (f"sed 's/a/b/' {FIX61}", "Bash", "DENY",
      "sed without -n prints every line", "tighten"),
     (f"head -n 400 {FIXTURE}", "Bash", "DENY", "head above the cap", "tighten"),
-    (f"head -n 12 {FIXTURE}", "Bash", "DENY",
+    (f"head -n 60 {FIX61}", "Bash", "DENY",
      "head covering the whole file", "tighten"),
-    (f"tail -n +2 {FIXTURE}", "Bash", "DENY", "tail from a line to EOF", "tighten"),
+    (f"tail -n +2 {FIX61}", "Bash", "DENY", "tail from a line to EOF", "tighten"),
     (f"awk 'NR<=163' {FIXTURE}", "Bash", "DENY", "awk range past the cap", "tighten"),
+    (f"awk 'NR<=60' {FIX61}", "Bash", "DENY", "awk range covering the file", None),
+    (f"sed -n 1,12p {FIXWIDE}", "Bash", "DENY",
+     "whole-file range of a file over the byte cap", None),
+    (f"head -n 12 {FIXTURE} {FIX61}", "Bash", "DENY",
+     "a second, long file in the same read", None),
 
     # Caught live while verifying this very fix: 59 of 73 lines passed the
     # first cap as "bounded". A range that near the end is the whole file.
-    (f"sed -n 1,10p {FIXTURE}", "Bash", "DENY",
+    (f"sed -n 1,50p {FIX61}", "Bash", "DENY",
      "range reaching 80% of the file", "tighten"),
-    (f"wc -l {FIXTURE}; sed -n 1,12p {FIXTURE}", "Bash", "DENY",
+    (f"wc -l {FIX61}; sed -n 1,60p {FIX61}", "Bash", "DENY",
      "range derived from a wc -l in the same call", "tighten"),
+
+    # ...and the same shapes on a short file, which the deny cost more than.
+    (f"sed -n 1,12p {FIXTURE}", "Bash", "ALLOW",
+     "range covering a short file", "loosen"),
+    (f"sed -n 1,60p {FIX60}", "Bash", "ALLOW",
+     "range covering a file at the 60-line boundary", "loosen"),
+    (f"sed -n '1,$p' {FIXTURE}", "Bash", "ALLOW",
+     "open-ended range over a short file", "loosen"),
+    (f"sed 's/a/b/' {FIXTURE}", "Bash", "ALLOW",
+     "sed without -n over a short file", "loosen"),
+    (f"head -n 12 {FIXTURE}", "Bash", "ALLOW", "head covering a short file", "loosen"),
+    (f"tail -n +2 {FIXTURE}", "Bash", "ALLOW", "tail to EOF of a short file", "loosen"),
+    (f"awk 'NR<=12' {FIXTURE}", "Bash", "ALLOW", "awk covering a short file", "loosen"),
+    (f"sed -n 1,10p {FIXTURE}", "Bash", "ALLOW",
+     "80% of a short file", "loosen"),
 
     (f"sed -n 5,20p {FIXTURE}", "Bash", "ALLOW", "genuinely bounded range", None),
     (f"sed -n 5p {FIXTURE}", "Bash", "ALLOW", "single-line print", None),

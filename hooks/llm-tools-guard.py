@@ -29,7 +29,9 @@ verdict rejects the whole Bash command including any `&&`-chained steps.
     output that never renders costs no tokens. Scoped per match, so a
     redirect on one command in a chain does not vouch for another.)
   - Bash/PowerShell `cat FILE` dumps -> xread / structo
-    (heredocs, redirects, and pipes into head/tail/wc stay allowed)
+    (heredocs, redirects, and pipes into head/tail/wc stay allowed, and so
+    does `cat` of one file of <= MAX_RANGE_LINES lines and
+    MAX_SHORT_FILE_BYTES — a deny costs more than that dump)
   - `sed`/`head`/`tail`/`awk` range reads that are whole-file dumps wearing
     a range flag -> xread / structo / a bounded Read. `sed -n 1,163p FILE`
     and `cat FILE` emit identical bytes, so matching the command name alone
@@ -40,8 +42,11 @@ verdict rejects the whole Bash command including any `&&`-chained steps.
     catching `sed -n 1,46p` on a 46-line file, which no flat cap can. The
     range is parsed from the *raw* command, since masking blanks a quoted
     `'1,163p'` script. Bounded ranges, single-line prints, `head`'s
-    10-line default, `sed -i`, and pipeline filters stay allowed.
+    10-line default, `sed -i`, and pipeline filters stay allowed, as does a
+    whole-file or open-ended read of one short file (the `cat` rule's
+    allowance; a range over MAX_RANGE_LINES stays denied regardless).
   - PowerShell Get-Content/gc/type without a bounding flag -> xread / Read
+    (one short file allowed, as for `cat`, which is its alias there)
   - PowerShell Select-String/sls file searches at command position -> sgrep
   - node -e / python -c one-liners that read + parse JSON -> structo
   - Grep tool in content mode over a directory (no small head_limit) -> sgrep
@@ -133,7 +138,7 @@ GREP_RE = re.compile(CMD + r"(?:command\s+)?(?:grep|egrep|fgrep|rg)\b")
 # sgrep --plain is a pipe stage: every row, uncollapsed. Read directly it is
 # the grep dump the suite exists to replace.
 SGREP_PLAIN_RE = re.compile(CMD + r"sgrep(?:\.cmd)?\b[^;&|\n]*\s--plain\b")
-CAT_RE = re.compile(CMD + r"cat\s+\S")
+CAT_RE = re.compile(CMD + r"cat(?=\s+\S)")
 PS_GC_RE = re.compile(CMD + r"(?:Get-Content|gc|type)\b", re.IGNORECASE)
 PS_SLS_RE = re.compile(CMD + r"(?:Select-String|sls)\b", re.IGNORECASE)
 INLINE_EVAL_RE = re.compile(r"\bnode\s+(?:-e|--eval)\b|\bpython3?\s+-c\b")
@@ -172,6 +177,12 @@ WHOLE_FILE_FRACTION = 0.8
 # Reading the file to learn its length is only worth it for files small
 # enough that the read is free; past this the flat cap above decides.
 MAX_MEASURE_BYTES = 4_000_000
+# A whole-file read of a file this short is let through (`cat`, a range
+# covering it, an open-ended range over it). A deny costs a re-issue that
+# re-reads the whole context — ~21k input-token equivalents per denial in
+# the 2026-10-09 transcript audit — to block at most MAX_RANGE_LINES lines.
+# Bytes are capped too, so 60 lines of minified text don't pass as short.
+MAX_SHORT_FILE_BYTES = 8_000
 # `12,40p` / `12 , 40 p` — an explicit closed line range.
 SED_CLOSED_RE = re.compile(r"(\d+)\s*,\s*(\d+)\s*p\b")
 # `1,$p`, `40,$p`, `$p`, or a bare `p` under -n: no upper bound at all.
@@ -380,7 +391,119 @@ def _output_reaches_context(args: str) -> bool:
                 or BOUNDED_PIPE_RE.search(args))
 
 
-def _range_file(args: str):
+# Characters that end a simple command or start a redirect/subshell.
+_SHELL_META = frozenset(";&|<>()\n")
+# Unquoted, these expand to something the words don't show.
+_EXPANDING = frozenset("*?[{~$`")
+# `2>/dev/null` / `2>&1`: stderr only, nothing extra reaches context.
+_STDERR_RE = re.compile(r"(?:^|(?<=\s))2>(?:/dev/null|&1)(?=\s|$)")
+
+
+def _split_words(s: str, ps: bool = False):
+    """Shell words of one simple command, as (raw, value, literal), or None.
+
+    `raw` is the word exactly as written; `value` is what the
+    program receives; `literal` is False when an unquoted glob, `~`, `$` or
+    a `$`/backtick inside double quotes means the value isn't knowable from
+    the text. None for an unterminated quote or any unquoted operator
+    (`; & | < > ( )`, newline): callers only ever want one simple command,
+    and must fail closed on anything else. `ps` switches to PowerShell's
+    escape character (backtick; backslash is a literal path separator).
+    """
+    esc = "`" if ps else "\\"
+    words, i, n = [], 0, len(s)
+    while i < n:
+        if s[i] in " \t":
+            i += 1
+            continue
+        start, val, literal = i, [], True
+        while i < n and s[i] not in " \t":
+            c = s[i]
+            if c in _SHELL_META:
+                return None
+            if c == esc:
+                val.append(s[i + 1:i + 2])
+                i += 2
+                continue
+            if c == "'":
+                j = s.find("'", i + 1)
+                if j == -1:
+                    return None
+                val.append(s[i + 1:j])
+                i = j + 1
+                continue
+            if c == '"':
+                j = i + 1
+                while j < n and s[j] != '"':
+                    # bash keeps a backslash in "C:\x"; it only escapes
+                    # these four. PowerShell's backtick escapes anything.
+                    if s[j] == esc and j + 1 < n and (ps or s[j + 1] in '"\\$`'):
+                        val.append(s[j + 1])
+                        j += 2
+                        continue
+                    if s[j] in "$`":
+                        literal = False
+                    val.append(s[j])
+                    j += 1
+                if j >= n:
+                    return None
+                i = j + 1
+                continue
+            if c in _EXPANDING:
+                literal = False
+            val.append(c)
+            i += 1
+        words.append((s[start:i], "".join(val), literal))
+    return words
+
+
+# `/g/Code/x` in Git Bash is `G:/Code/x` to Python on Windows.
+_MSYS_DRIVE_RE = re.compile(r"^/([A-Za-z])(?=/|$)")
+
+
+def _host_path(path: str, base):
+    """`path` as this process can open it, or None if that can't be known.
+
+    Relative paths resolve against `base` (the directory the shell command
+    runs in, see `_base_dir`); a `base` of None means "unknown", and every
+    caller treats an unresolvable path as unmeasurable.
+    """
+    path = os.path.expanduser(path)
+    if os.name == "nt":
+        path = _MSYS_DRIVE_RE.sub(lambda m: m.group(1) + ":", path)
+    if os.path.isabs(path):
+        return path
+    return None if base is None else os.path.join(base, path)
+
+
+_CD_RE = re.compile(CMD + r"cd(?=\s|$)")
+
+
+def _base_dir(raw: str, masked: str, pos: int, cwd, ps: bool = False):
+    """The directory a command starting at `pos` runs in, or None.
+
+    `cd X && cat notes.md` reads X/notes.md, not the hook's cwd's: measuring
+    the wrong file could let a long one through on a short namesake's line
+    count. Any `cd` before `pos` whose target can't be resolved here makes
+    the answer unknown, which fails closed.
+    """
+    base = cwd or os.getcwd()
+    for m in _CD_RE.finditer(masked):
+        if m.start() >= pos:
+            break
+        words = _split_words(_own_args(raw, m.end()), ps)
+        if words == []:
+            base = os.path.expanduser("~")  # a bare `cd` goes home
+            continue
+        if not words or len(words) != 1 or not words[0][2] or words[0][1] == "-":
+            base = None
+            continue
+        target = _host_path(words[0][1], base)
+        base = target if target and os.path.isdir(target) else None
+    return base
+
+
+def _range_file(args: str, base):
     """The first argument that names an existing file, or None.
 
     Positional-only: a token starting with `-` is a flag, and sed's script
@@ -392,8 +515,9 @@ def _range_file(args: str):
         if not tok or tok.startswith("-"):
             continue
         try:
-            if os.path.isfile(tok):
-                return tok
+            path = _host_path(tok, base)
+            if path and os.path.isfile(path):
+                return path
         except (OSError, ValueError):
             continue
     return None
@@ -418,14 +542,50 @@ def _line_count(path: str):
     return data.count(b"\n") + (0 if data.endswith(b"\n") else 1)
 
 
-def _covers_whole_file(args: str, start: int, end) -> bool:
+def _is_short_file(path: str) -> bool:
+    """True when dumping all of `path` costs less than denying the dump."""
+    try:
+        if os.path.getsize(path) > MAX_SHORT_FILE_BYTES:
+            return False
+    except (OSError, ValueError):
+        return False
+    total = _line_count(path)
+    return total is not None and total <= MAX_RANGE_LINES
+
+
+def _reads_one_short_file(args: str, base, ps: bool = False) -> bool:
+    """True when a read's arguments name exactly one file, and it is short.
+
+    Fails closed on anything it can't pin down: an unquoted glob or `$VAR`
+    could expand to more files than the words show, and a relative path
+    with no known base directory can't be measured.
+    """
+    words = _split_words(_STDERR_RE.sub(" ", args), ps)
+    if not words:
+        return False
+    files = []
+    for _, value, literal in words:
+        if value.startswith("-"):
+            continue  # a flag; its value, if any, is checked like any word
+        if not literal:
+            return False
+        path = _host_path(value, base)
+        try:
+            if path and os.path.isfile(path):
+                files.append(path)
+        except (OSError, ValueError):
+            return False
+    return len(files) == 1 and _is_short_file(files[0])
+
+
+def _covers_whole_file(args: str, start: int, end, base) -> bool:
     """True when a range provably spans (nearly) all of a named file.
 
     `sed -n 1,46p AGENTS.md` on a 46-line file is a whole-file dump even
     though 46 is a modest number — which is why the flat cap alone is not
     enough. `end` of None means open-ended (reads to EOF).
     """
-    path = _range_file(args)
+    path = _range_file(args, base)
     if path is None:
         return False
     total = _line_count(path)
@@ -436,16 +596,30 @@ def _covers_whole_file(args: str, start: int, end) -> bool:
     return end is None or end >= total * WHOLE_FILE_FRACTION
 
 
-def _range_read_reason(name: str, args: str):
+def _range_read_reason(name: str, args: str, base=None, allow_short=True):
     """Why this range read is a whole-file dump, or None if it's bounded.
 
     Returns the specific sentence to show, because the agent that filed
     this issue believed `sed -n 1,163p` *was* the bounded read the cat rule
     asked for. A denial that doesn't say why lands as arbitrary.
+
+    A whole-file or open-ended read of one short file (`_is_short_file`) is
+    let through: it is the `cat` of a short file, which is allowed, and the
+    deny would cost far more than the dump. A range over the line cap stays
+    denied whatever the file's length.
     """
-    whole = ("A range covering the whole file is a whole-file dump — "
+    whole = (f"A range covering a whole file over {MAX_RANGE_LINES} lines "
+             f"(or {MAX_SHORT_FILE_BYTES // 1000} KB) is a whole-file dump — "
              "`sed -n 1,$Np FILE` and `cat FILE` emit the same bytes.")
     unbounded = "This range has no upper bound, so it reads to end of file."
+    reason = _range_read_shape(name, args, base, whole, unbounded)
+    if (allow_short and reason in (whole, unbounded)
+            and _reads_one_short_file(args, base)):
+        return None
+    return reason
+
+
+def _range_read_shape(name, args, base, whole, unbounded):
     too_big = (f"Reading more than {MAX_RANGE_LINES} lines at once is a dump "
                "whichever command asks for it.")
 
@@ -454,7 +628,7 @@ def _range_read_reason(name: str, args: str):
             return None  # edits in place, prints nothing
         if not SED_QUIET_RE.search(args):
             # Without -n, sed prints every line it reads, transformed or not.
-            return whole if _range_file(args) else None
+            return whole if _range_file(args, base) else None
         if SED_OPEN_RE.search(args):
             return unbounded
         m = SED_CLOSED_RE.search(args)
@@ -463,7 +637,7 @@ def _range_read_reason(name: str, args: str):
         start, end = int(m.group(1)), int(m.group(2))
         if end - start + 1 > MAX_RANGE_LINES:
             return too_big
-        return whole if _covers_whole_file(args, start, end) else None
+        return whole if _covers_whole_file(args, start, end, base) else None
 
     if name in ("head", "tail"):
         if name == "tail" and TAIL_FROM_RE.search(args):
@@ -476,7 +650,7 @@ def _range_read_reason(name: str, args: str):
             return too_big
         if name == "tail":
             return None  # a bounded tail can't also be the whole file's start
-        return whole if _covers_whole_file(args, 1, n) else None
+        return whole if _covers_whole_file(args, 1, n, base) else None
 
     if name == "awk":
         m = AWK_NR_RE.search(args)
@@ -487,7 +661,7 @@ def _range_read_reason(name: str, args: str):
             return None  # one line
         if n > MAX_RANGE_LINES:
             return too_big
-        return whole if _covers_whole_file(args, 1, n) else None
+        return whole if _covers_whole_file(args, 1, n, base) else None
 
     return None
 
@@ -618,13 +792,14 @@ def deny_shell(command: str, reason: str) -> None:
     deny(reason)
 
 
-def check_shell(tool: str, raw_command: str) -> None:
+def check_shell(tool: str, raw_command: str, cwd=None):
     # Every rule below reads the masked string, never the raw one: quoted
     # text and heredoc bodies are arguments, not commands. `deny_shell` gets
     # it too — a `;` inside quotes doesn't make the call compound.
     command = mask_literals(raw_command)
+    ps = tool == "PowerShell"
     if "gitbrief" in command:
-        return
+        return None
     # Every `git diff|log|grep` in the call, not just the first: one bounded
     # sub-command must not vouch for an unbounded one chained after it.
     for m in GIT_RE.finditer(command):
@@ -685,14 +860,28 @@ def check_shell(tool: str, raw_command: str) -> None:
             "`sgrep --plain` prints every match uncollapsed; it is for piping "
             "into sort/uniq/awk or a file, not for reading. Drop --plain to "
             "read the ranked, collapsed digest.")
-    if (CAT_RE.search(command) and "<<" not in command
+    # A quoted payload (ssh, docker exec, bash -c...) may read a file on
+    # another host, so measuring the local file of that name proves nothing.
+    local = not _EXEC_QUOTED_RE.search(raw_command)
+
+    def short_read(m):
+        """The read at `m` names one short file (see `_is_short_file`)."""
+        base = _base_dir(raw_command, command, m.start(), cwd, ps)
+        return local and _reads_one_short_file(
+            _own_args(raw_command, m.end()), base, ps)
+
+    cats = list(CAT_RE.finditer(command))
+    if (cats and "<<" not in command
             and not STDOUT_REDIRECT_RE.search(command)
-            and not BOUNDED_PIPE_RE.search(command)):
+            and not BOUNDED_PIPE_RE.search(command)
+            and not all(short_read(m) for m in cats)):
         deny_shell(
             command,
             "`cat FILE` dumps the whole file. Use `xread FILE --symbol "
             "NAME | --query \"...\" | --headings` (docs), `structo FILE` "
-            "for JSON/YAML/TOML/XML, or a bounded Read with offset/limit.")
+            "for JSON/YAML/TOML/XML, or a bounded Read with offset/limit. "
+            f"(`cat` of one file of up to {MAX_RANGE_LINES} lines and "
+            f"{MAX_SHORT_FILE_BYTES // 1000} KB is allowed.)")
     for m in RANGE_READ_RE.finditer(command):
         # Carve-outs read the masked pipeline (a `>` inside quotes must not
         # vouch for anything), but the range itself is parsed from the raw
@@ -701,7 +890,9 @@ def check_shell(tool: str, raw_command: str) -> None:
         # it. Scoped per match, like the search rules above.
         if not _output_reaches_context(_own_pipeline(command, m.end())):
             continue
-        why = _range_read_reason(m.group(1), _own_args(raw_command, m.end()))
+        why = _range_read_reason(
+            m.group(1), _own_args(raw_command, m.end()),
+            _base_dir(raw_command, command, m.start(), cwd, ps), local)
         if why:
             deny_shell(
                 command,
@@ -709,7 +900,8 @@ def check_shell(tool: str, raw_command: str) -> None:
                 "--headings` (docs), `structo FILE` for JSON/YAML/TOML/XML, "
                 "or a Read with offset/limit. (Genuinely bounded ranges — "
                 f"up to {MAX_RANGE_LINES} lines, not covering the whole "
-                "file — are allowed, as is filtering another command's "
+                "file — are allowed, as is any read of one file of up to "
+                f"{MAX_RANGE_LINES} lines, and filtering another command's "
                 "output through a pipe.)")
     for m in JSON_TOOL_RE.finditer(command):
         if not _output_reaches_context(_own_pipeline(command, m.end())):
@@ -729,12 +921,17 @@ def check_shell(tool: str, raw_command: str) -> None:
             "`structo FILE` for the shape or `structo FILE --path a.b[0].c`"
             " for one value.")
     if tool == "PowerShell":
-        if PS_GC_RE.search(command) and not PS_BOUNDED_RE.search(command):
+        # `cat` is Get-Content's alias here, so the short-file rule is the same.
+        gcs = list(PS_GC_RE.finditer(command))
+        if (gcs and not PS_BOUNDED_RE.search(command)
+                and not all(short_read(m) for m in gcs)):
             deny_shell(
                 command,
                 "Unbounded Get-Content dumps the whole file. Add "
                 "-TotalCount/-Tail, or use `xread FILE --symbol NAME | "
-                "--query \"...\"` / `structo FILE` for data files.")
+                "--query \"...\"` / `structo FILE` for data files. (One file "
+                f"of up to {MAX_RANGE_LINES} lines and "
+                f"{MAX_SHORT_FILE_BYTES // 1000} KB is allowed.)")
         if PS_SLS_RE.search(command):
             deny_shell(
                 command,
@@ -1426,7 +1623,7 @@ def main() -> None:
         record_savings(data)
         return
     if tool in ("Bash", "PowerShell"):
-        check_shell(tool, tool_input.get("command") or "")
+        check_shell(tool, tool_input.get("command") or "", data.get("cwd"))
     elif tool == "Read":
         check_read(tool_input)
     elif tool == "Grep":
