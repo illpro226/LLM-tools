@@ -22,6 +22,12 @@ What the rewrite does not cover, by design:
   only a lone command (optionally after `cd DIR &&`) with no `$(`/backticks
   is rewritten — a search chained after anything else is still denied.
   Bash only; PowerShell keeps the deny.
+- Only on Claude Code >= 2.1.290 (`MIN_REWRITE_VERSION`, read from the
+  session transcript): older builds skipped permission checks on rewritten
+  input and are reported to ignore `updatedInput`, which with `allow` would
+  run the raw dump unprompted. Older or unknown versions keep the deny.
+  npmserv's sessions ran 2.1.281 on 2026-10-09, so it has the short-file
+  allowance but no rewrites until its Claude Code is updated.
 - Savings rows for rewritten calls carry `"rewritten": true`: the suite tool
   ran, but the agent didn't choose it, so adoption counts should leave
   them out.

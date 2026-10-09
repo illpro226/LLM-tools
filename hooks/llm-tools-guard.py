@@ -59,7 +59,8 @@ the call runs `echo '[guard: ran `...` instead of ...]' && sgrep|gitbrief
 ...` via `updatedInput` + `allow`, sparing the re-issue a deny forces. Any
 flag without an exact mapping keeps the deny. `allow` skips the permission
 prompt, so only a lone command (optionally after `cd DIR &&`) with no
-command substitution is ever rewritten. See `_rewrite`.
+command substitution is ever rewritten, and only on a Claude Code at least
+MIN_REWRITE_VERSION (read from the transcript). See `_rewrite`.
 
 PostToolUse (Read): at most one nudge per session when a whole-file
 Read of a code/data file >= 6KB was allowed but a suite tool was cheaper.
@@ -276,9 +277,19 @@ def _session_model(data):
     message carries its own model id. Cheap (last 64KB, no parse of the
     whole file) and fail-open: any problem yields "".
     """
+    for rec in _transcript_records(data, '"model"'):
+        model = (rec.get("message") or {}).get("model") or ""
+        if model:
+            return model
+    return ""
+
+
+def _transcript_records(data, needle):
+    """Records from the last 64KB of the session transcript, newest first,
+    parsing only lines that contain `needle`. Empty if unreadable."""
     path = data.get("transcript_path")
     if not path or not os.path.isfile(path):
-        return ""
+        return
     try:
         size = os.path.getsize(path)
         with open(path, "rb") as fh:
@@ -286,20 +297,39 @@ def _session_model(data):
                 fh.seek(size - 65536)
                 fh.readline()  # discard the partial line
             tail = fh.read().decode("utf-8", errors="replace")
-        for line in reversed(tail.split("\n")):
-            line = line.strip()
-            if not line or '"model"' not in line:
-                continue
-            try:
-                rec = json.loads(line)
-            except ValueError:
-                continue
-            model = (rec.get("message") or {}).get("model") or ""
-            if model:
-                return model
     except OSError:
-        pass
-    return ""
+        return
+    for line in reversed(tail.split("\n")):
+        if needle not in line:
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rec, dict):
+            yield rec
+
+
+# The oldest Claude Code a rewrite is trusted on. 2.1.290 fixed permission
+# rules and safety checks being skipped for a call whose input a PreToolUse
+# hook rewrote, and older builds are reported to ignore `updatedInput` for
+# Bash — which, paired with `allow`, would run the raw command unprompted:
+# the very dump the deny exists to stop. Verified working on 2.1.293.
+# npmserv's sessions ran 2.1.281 when this was written.
+MIN_REWRITE_VERSION = (2, 1, 290)
+
+
+def _claude_version(data):
+    """The Claude Code version that wrote this session, or None.
+
+    Every transcript record carries a top-level "version"; the hook input
+    itself doesn't. None (unknown) means no rewrite: the deny stands.
+    """
+    for rec in _transcript_records(data, '"version"'):
+        m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)\S*", str(rec.get("version") or ""))
+        if m:
+            return tuple(int(g) for g in m.groups())
+    return None
 
 def _record_archived_attempt(command, masked, cwd, data):
     """Append one line per attempted call of an archived tool."""
@@ -1098,9 +1128,9 @@ def allow_rewritten(tool_input: dict, command: str) -> None:
     sys.exit(0)
 
 
-def check_shell(tool: str, raw_command: str, cwd=None):
+def check_shell(tool: str, raw_command: str, cwd=None, rewrite=True):
     """Deny the call (exits), or return the command to run in its place
-    (`_rewrite`), or None to let it run as written."""
+    (`_rewrite`, only when `rewrite`), or None to let it run as written."""
     # Every rule below reads the masked string, never the raw one: quoted
     # text and heredoc bodies are arguments, not commands. `deny_shell` gets
     # it too — a `;` inside quotes doesn't make the call compound.
@@ -1131,7 +1161,7 @@ def check_shell(tool: str, raw_command: str, cwd=None):
             continue
         if sub == "diff" and _diff_is_summary(args):
             continue
-        rewritten = _rewrite(tool, raw_command, cwd)
+        rewritten = rewrite and _rewrite(tool, raw_command, cwd)
         if rewritten:
             return rewritten
         deny_shell(
@@ -1152,7 +1182,7 @@ def check_shell(tool: str, raw_command: str, cwd=None):
         # search must not whitelist an unredirected one chained after it.
         if not _output_reaches_context(_own_pipeline(command, m.end())):
             continue
-        rewritten = _rewrite(tool, raw_command, cwd)
+        rewritten = rewrite and _rewrite(tool, raw_command, cwd)
         if rewritten:
             return rewritten
         deny_shell(
@@ -1942,8 +1972,10 @@ def main() -> None:
         record_savings(data)
         return
     if tool in ("Bash", "PowerShell"):
+        version = _claude_version(data) if tool == "Bash" else None
         rewritten = check_shell(tool, tool_input.get("command") or "",
-                                data.get("cwd"))
+                                data.get("cwd"),
+                                rewrite=bool(version and version >= MIN_REWRITE_VERSION))
         if rewritten:
             allow_rewritten(tool_input, rewritten)
     elif tool == "Read":

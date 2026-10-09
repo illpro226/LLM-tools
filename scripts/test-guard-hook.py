@@ -454,27 +454,47 @@ def main():
         stub_environment(hook)
 
         # The real entry point: the JSON Claude Code reads. updatedInput
-        # replaces the whole input, so the other fields must survive.
-        if shutil.which("sgrep"):
-            payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
-                       "tool_input": {"command": "rg -n needle src",
-                                      "description": "search", "timeout": 5000}}
-            r = subprocess.run([sys.executable, args.hook], input=json.dumps(payload),
-                               capture_output=True, text=True, timeout=30)
+        # replaces the whole input, so the other fields must survive. The
+        # Claude Code version comes from the session transcript; one too old
+        # to trust with a rewrite (or none at all) keeps the plain deny.
+        def entry(version):
+            with tempfile.TemporaryDirectory() as tmp:
+                payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                           "tool_input": {"command": "rg -n needle src",
+                                          "description": "search", "timeout": 5000}}
+                if version:
+                    transcript = os.path.join(tmp, "session.jsonl")
+                    with open(transcript, "w") as fh:
+                        fh.write(json.dumps({"type": "assistant", "version": version,
+                                             "message": {"model": "test"}}) + "\n")
+                    payload["transcript_path"] = transcript
+                r = subprocess.run([sys.executable, args.hook],
+                                   input=json.dumps(payload),
+                                   capture_output=True, text=True, timeout=30)
             try:
-                out = json.loads(r.stdout)["hookSpecificOutput"]
-                upd = out["updatedInput"]
-                ok = (out["permissionDecision"] == "allow"
-                      and out["hookEventName"] == "PreToolUse"
-                      and upd["command"].endswith(" && sgrep needle src")
-                      and upd["description"] == "search" and upd["timeout"] == 5000)
+                return json.loads(r.stdout)["hookSpecificOutput"], r.stdout
             except (ValueError, KeyError, TypeError):
-                ok = False
+                return {}, r.stdout
+
+        if shutil.which("sgrep"):
+            out, raw = entry("2.1.293")
+            upd = out.get("updatedInput") or {}
+            ok = (out.get("permissionDecision") == "allow"
+                  and out.get("hookEventName") == "PreToolUse"
+                  and str(upd.get("command")).endswith(" && sgrep needle src")
+                  and upd.get("description") == "search" and upd.get("timeout") == 5000)
             fails += not ok
             print(f"{'ok  ' if ok else 'FAIL'} main() emits allow + full updatedInput"
-                  + ("" if ok else f"  -> {r.stdout!r:.200}"))
+                  + ("" if ok else f"  -> {raw!r:.200}"))
         else:
             print("skip main() rewrite JSON: sgrep not on PATH")
+        for version, label in (("2.1.281", "Claude Code older than MIN_REWRITE_VERSION"),
+                               (None, "Claude Code version unknown")):
+            out, raw = entry(version)
+            ok = out.get("permissionDecision") == "deny" and "updatedInput" not in out
+            fails += not ok
+            print(f"{'ok  ' if ok else 'FAIL'} main() denies, no rewrite: {label}"
+                  + ("" if ok else f"  -> {raw!r:.200}"))
 
         # A rewritten call is logged as the suite tool, tagged so adoption
         # counts can leave out calls the agent didn't choose.
