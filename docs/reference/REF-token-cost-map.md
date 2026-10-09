@@ -88,6 +88,6 @@ suite was built for, is no longer where the tokens go (consistent with `0003`).
 | Clear the session after a committed, self-contained task | ~13% | rule added 2026-10-09 |
 | New session (or `/clear`) instead of resuming a long one after >60 min | ~5% | habit; nothing enforces it |
 | Remove unused schemas and listings from the prefix | ~3.4% per 10k | not done |
-| Guard: allow short whole-file reads, rewrite exact mappings instead of denying | ≤2.5% | known issue |
+| Guard: allow short whole-file reads, rewrite exact mappings instead of denying | ≤2.5% | built 2026-10-09; re-measure |
 | Medium effort for routine work | ~2% | per session |
 | `Edit` rather than `Write` for existing files | <2% | habit |

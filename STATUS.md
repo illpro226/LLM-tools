@@ -65,9 +65,11 @@ the suite.
 
 ## Next
 
-- Decide `docs/known-issues/guard-denials-cost-a-round-trip.md`: guard
-  denials cost 2.5% of all session cost, and 115 of them blocked reads of
-  60 lines or fewer.
+- Re-measure `docs/known-issues/guard-denials-cost-a-round-trip.md`
+  (MITIGATED 2026-10-09) with `scripts/token_audit.py` once a couple of weeks
+  of sessions have run on the new hook: short whole-file reads are now
+  allowed, and exact grep/rg/`git log`/`git diff` mappings are rewritten to
+  sgrep/gitbrief instead of denied. Archive it if the re-issues drop.
 - Decide whether the MCP adapter (`0004`) is still wanted, or supersede it. It
   has been accepted-and-unbuilt long enough that the acceptance is stale.
 - Retire `doc/` and `START.md`, or write down why they stay.

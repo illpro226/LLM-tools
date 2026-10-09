@@ -55,7 +55,9 @@ tokq --help
 
 `hooks/llm-tools-guard.py` is a Claude Code PreToolUse/PostToolUse hook
 that nudges (and for a few raw `git`/`grep`/`cat` shapes, denies) the
-agent toward these tools instead of built-ins, and logs a per-tool
+agent toward these tools instead of built-ins — or, where a raw grep/rg,
+`git log` or `git diff` maps exactly onto `sgrep`/`gitbrief`, runs that
+instead and says so in the output — and logs a per-tool
 `savings_record.md` in this checkout. It's optional — every tool works
 standalone without it.
 

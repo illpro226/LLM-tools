@@ -1,6 +1,31 @@
 # guard-hook denials cost a full-context round trip each — 2.5% of all session cost
 
-Status: open
+**MITIGATED 2026-10-09 (guard hook).** Both options below shipped. A
+whole-file read of one file of <= 60 lines and <= 8 KB — `cat`,
+PowerShell `Get-Content`, or a sed/head/tail/awk range covering it or
+running to its end — is now allowed. A raw grep/rg, `git log` or
+`git diff` whose every word maps exactly onto `sgrep`, `gitbrief log` or
+`gitbrief hunks` now runs that instead (`updatedInput` + `allow`, verified
+live on Claude Code 2.1.295), with a `[guard: ran `...` instead of ...]`
+line echoed first. Anything without an exact mapping keeps its deny, and
+so do inline JSON parsing and ranges over 60 lines, as recommended below.
+Stays open until `scripts/token_audit.py`, re-run over sessions after
+2026-10-09, shows how many of the 612 re-issues actually went away.
+
+What the rewrite does not cover, by design:
+
+- `gitbrief hunks` diffs HEAD, so a plain `git diff` is only rewritten
+  when nothing is staged; refs, ranges, `--cached` and `--stat` keep the deny.
+- grep patterns must mean the same to rg (no BRE `\ ( ) { } | + ?`); grep
+  `-c`, `-A`/`-B`, `-v`, `-o`, rg `-r`/`--hidden` and repeated `-e` don't map.
+- `allow` skips the permission prompt for the whole rewritten command, so
+  only a lone command (optionally after `cd DIR &&`) with no `$(`/backticks
+  is rewritten — a search chained after anything else is still denied.
+  Bash only; PowerShell keeps the deny.
+- Savings rows for rewritten calls carry `"rewritten": true`: the suite tool
+  ran, but the agent didn't choose it, so adoption counts should leave
+  them out.
+
 Opened: 2026-10-09
 
 ## What broke
@@ -34,7 +59,7 @@ lines (well under 1k tokens) at a cost of ~21k each. The same holds for
 `cat` on a short file. The 2026-10-09 audit session hit one itself:
 `sed -n '1,30p'` on a template shorter than 30 lines.
 
-## Options (not decided)
+## Options (decided 2026-10-09: the first two built, the third kept)
 
 - **Let short whole-file reads through.** Deny `cat`/whole-file ranges only
   when the file is over `MAX_RANGE_LINES`; the hook already counts lines.
