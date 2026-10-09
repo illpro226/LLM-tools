@@ -43,6 +43,9 @@ the suite.
   transcripts. The 2026-10-09 run is in `docs/reference/REF-token-cost-map.md`:
   the suite's own output is under 2% of cost; context re-reads (71%) and
   the fixed prompt prefix (25%) are where the tokens go now.
+  `scripts/prefix_breakdown.py` splits one session's prefix by part; with it,
+  settings switches on 2026-10-09 cut a fresh CLI session's first call from
+  52.9k to 21.7k tokens (the cost map's "Fixed prefix" section).
 
 ## Broken / stale
 
