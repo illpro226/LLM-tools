@@ -39,6 +39,10 @@ the suite.
   gitbrief's `+0 -0` counts from a subdirectory, runlite `trace` inventing
   exception chains, and budget floors in five tools that were still
   O(input); each tool's CHANGELOG has its entry.
+- `scripts/token_audit.py` ranks where session tokens go, from Claude Code
+  transcripts. The 2026-10-09 run is in `docs/reference/REF-token-cost-map.md`:
+  the suite's own output is under 2% of cost; context re-reads (71%) and
+  the fixed prompt prefix (25%) are where the tokens go now.
 
 ## Broken / stale
 
@@ -61,6 +65,9 @@ the suite.
 
 ## Next
 
+- Decide `docs/known-issues/guard-denials-cost-a-round-trip.md`: guard
+  denials cost 2.5% of all session cost, and 115 of them blocked reads of
+  60 lines or fewer.
 - Decide whether the MCP adapter (`0004`) is still wanted, or supersede it. It
   has been accepted-and-unbuilt long enough that the acceptance is stale.
 - Retire `doc/` and `START.md`, or write down why they stay.
