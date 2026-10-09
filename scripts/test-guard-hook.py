@@ -16,12 +16,20 @@ DENY -> ALLOW flip not listed as intended in CORPUS. That direction is the
 dangerous one — the hook fails open, so a new bypass produces no signal at
 all.
 
+A verdict is ALLOW, DENY, or REWRITE: the hook ran a suite command in place
+of the raw one (`check_shell` returned it). A REWRITE case can name the
+suite command it expects; it is matched against the end of the rewritten
+command, after the `[guard: ...]` echo.
+
 Exit 0 = pass, 1 = failure.
 """
 import argparse
 import atexit
 import importlib.util
+import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -64,26 +72,40 @@ class Denied(Exception):
     pass
 
 
-def verdict(mod, command, tool):
-    """ALLOW or DENY, without letting the hook call sys.exit.
+def run_check(mod, command, tool):
+    """(verdict, rewritten command or None), without letting the hook exit.
 
     Older deployed copies take `check_shell(command)` with no tool
-    argument; accept both so this can audit a server's copy as well as the
-    working one.
+    argument, and return nothing; accept both so this can audit a server's
+    copy as well as the working one.
     """
     def fake_deny(reason):
         raise Denied(reason)
     real, mod.deny = mod.deny, fake_deny
     try:
         try:
-            mod.check_shell(tool, command)
+            out = mod.check_shell(tool, command)
         except TypeError:
-            mod.check_shell(command)
-        return "ALLOW"
+            out = mod.check_shell(command)
+        return ("REWRITE", out) if isinstance(out, str) else ("ALLOW", None)
     except Denied:
-        return "DENY"
+        return "DENY", None
     finally:
         mod.deny = real
+
+
+def verdict(mod, command, tool):
+    return run_check(mod, command, tool)[0]
+
+
+def stub_environment(mod, staged=True):
+    """Make rewrites independent of the machine running the tests: whether
+    sgrep/gitbrief are on PATH, and whether this checkout has staged changes
+    (a plain `git diff` is only rewritten when nothing is staged)."""
+    if hasattr(mod, "_suite_available"):
+        mod._suite_available = lambda name: True
+    if hasattr(mod, "_nothing_staged"):
+        mod._nothing_staged = lambda base, paths: not staged
 
 
 COMMIT_MSG = """git add -A && git commit -q -m "$(cat <<'EOF'
@@ -103,8 +125,12 @@ EOF"""
 #
 # `flip` marks a case whose verdict the current hook deliberately changed
 # from an older one: "loosen" for a false deny that was fixed, "tighten" for
-# a bypass that was closed. The differential run fails on any DENY -> ALLOW
-# flip whose entry is not marked "loosen".
+# a bypass that was closed, "rewrite" for a deny that now runs the suite
+# tool instead (several may apply: "tighten,rewrite"). The differential run
+# fails on any flip to ALLOW not marked "loosen", and any flip to REWRITE
+# not marked "rewrite".
+#
+# `expected` is "ALLOW", "DENY", "REWRITE", or ("REWRITE", "suite command").
 CORPUS = [
     # --- quoted text is an argument, not a command (both directions) ------
     (COMMIT_MSG, "Bash", "ALLOW", "commit message with rule vocabulary", "loosen"),
@@ -121,9 +147,16 @@ CORPUS = [
     ('git commit -m "gitbrief hunks was the right call"', "Bash", "ALLOW",
      "gitbrief in a message (message masked, so no git diff either)", None),
 
-    ('rg -n "a>b" src', "Bash", "DENY", "redirect char inside the pattern", "tighten"),
-    ('rg -n "x | head" src', "Bash", "DENY", "pipe words inside the pattern", "tighten"),
-    ("rg -n 'a>b' src", "Bash", "DENY", "single-quoted redirect char", "tighten"),
+    # Rewritten, not allowed: the quoted `>`/`| head` didn't vouch for the
+    # search (that would be a plain ALLOW), and the pattern survives intact.
+    ('rg -n "a>b" src', "Bash", ("REWRITE", 'sgrep "a>b" src'),
+     "redirect char inside the pattern", "tighten,rewrite"),
+    ('rg -n "x | head" src', "Bash", ("REWRITE", 'sgrep "x | head" src'),
+     "pipe words inside the pattern", "tighten,rewrite"),
+    ("rg -n 'a>b' src", "Bash", ("REWRITE", "sgrep 'a>b' src"),
+     "single-quoted redirect char", "tighten,rewrite"),
+    ('rg -n "a>b" src', "PowerShell", "DENY",
+     "redirect char inside the pattern (PowerShell: no rewrites)", "tighten"),
     ('cat notes.md "with > inside"', "Bash", "DENY",
      "quoted > cannot vouch for cat", "tighten"),
     ('git log --format="%h > %s"', "Bash", "DENY",
@@ -143,13 +176,17 @@ CORPUS = [
      "stray apostrophe must not disarm the rest", None),
 
     # --- the rules themselves --------------------------------------------
-    ("rg -n needle src", "Bash", "DENY", "plain rg", None),
-    ("grep -rn foo .", "Bash", "DENY", "plain grep", None),
-    ("egrep foo .", "Bash", "DENY", "egrep", None),
-    ("git diff", "Bash", "DENY", "plain git diff", None),
+    ("rg -n needle src", "Bash", ("REWRITE", "sgrep needle src"), "plain rg", "rewrite"),
+    ("grep -rn foo .", "Bash", ("REWRITE", "sgrep foo ."), "plain grep", "rewrite"),
+    ("rg -n needle src", "PowerShell", "DENY", "plain rg in PowerShell", None),
+    ("egrep foo .", "Bash", "DENY",
+     "grep without -r on a directory: an error for grep, a search for sgrep", None),
+    ("git diff", "Bash", "DENY",
+     "plain git diff with something staged (gitbrief hunks diffs HEAD)", None),
     ("git diff HEAD~3", "Bash", "DENY", "git diff with a ref", None),
-    ("git log", "Bash", "DENY", "plain git log", None),
-    ("git log -5", "Bash", "DENY", "count without --oneline", None),
+    ("git log", "Bash", ("REWRITE", "gitbrief log"), "plain git log", "rewrite"),
+    ("git log -5", "Bash", ("REWRITE", "gitbrief log -n 5"),
+     "count without --oneline", "rewrite"),
     ("git diff --stat -p", "Bash", "DENY", "-p re-enables patch text", None),
     ("git grep foo", "Bash", "DENY", "git grep", None),
     (f"cat {FIX61}", "Bash", "DENY", "cat of a file over the line cap", None),
@@ -184,6 +221,59 @@ CORPUS = [
     (f"cat {FIXTURE}", "PowerShell", "ALLOW", "cat of a short file in PowerShell", "loosen"),
     (f"gc {FIX61}", "PowerShell", "DENY", "Get-Content of a long file", None),
 
+    # --- rewrites: exact mappings run the suite tool instead -------------
+    # Same issue: where every word of the raw call maps, the deny's round
+    # trip is skipped. Anything that doesn't map keeps the deny.
+    ("grep -rni 'foo bar' tools --include=*.py", "Bash",
+     ("REWRITE", "sgrep -i --glob=*.py 'foo bar' tools"), "grep flags that map", "rewrite"),
+    ("grep -rEn 'foo(bar)?' tools", "Bash", ("REWRITE", "sgrep 'foo(bar)?' tools"),
+     "grep -E: an extended regex means the same to rg", "rewrite"),
+    ("grep -rl needle src", "Bash", ("REWRITE", "sgrep --files-only needle src"),
+     "grep -l is --files-only", "rewrite"),
+    (f"grep needle {FIXTURE}", "Bash", ("REWRITE", f"sgrep needle {FIXTURE}"),
+     "grep without -r on one file", "rewrite"),
+    ("rg -tpy -C2 -g '!*.min.js' foo", "Bash",
+     ("REWRITE", "sgrep --type=py --context=2 --glob '!*.min.js' foo"),
+     "rg value flags, attached and separate", "rewrite"),
+    ("rg -c foo src", "Bash", ("REWRITE", "sgrep --counts-only foo src"),
+     "rg -c lists matching files only, like --counts-only", "rewrite"),
+    ("cd tools && rg -n needle .", "Bash",
+     ("REWRITE", "sgrep needle ."), "cd prefix kept", "rewrite"),
+    ("git --no-pager log --oneline --author=Ann -n 30", "Bash",
+     ("REWRITE", "gitbrief log -n 30 --author=Ann"), "git log flags that map", "rewrite"),
+    ("git log --grep 'fix bug' -20", "Bash",
+     ("REWRITE", "gitbrief log -n 20 --grep 'fix bug'"), "git log --grep", "rewrite"),
+    ("git diff HEAD", "Bash", ("REWRITE", "gitbrief hunks"),
+     "git diff HEAD is exactly gitbrief hunks", "rewrite"),
+    ("git diff HEAD -- tools/sgrep", "Bash", ("REWRITE", "gitbrief hunks tools/sgrep"),
+     "git diff HEAD with a pathspec", "rewrite"),
+
+    ("grep -rn 'a\\|b' .", "Bash", "DENY",
+     "BRE alternation: means something else to rg", None),
+    ("grep -rn 'foo(' .", "Bash", "DENY", "BRE literal paren: an rg syntax error", None),
+    ("grep -rc foo .", "Bash", "DENY", "grep -c lists zero counts too: no mapping", None),
+    ("grep -rn -A3 foo .", "Bash", "DENY", "-A has no sgrep equivalent", None),
+    ("grep -rnv foo .", "Bash", "DENY", "-v has no sgrep equivalent", None),
+    ("grep foo", "Bash", "DENY", "grep with no file and no -r reads stdin", None),
+    ("rg -r X foo", "Bash", "DENY", "rg -r is --replace, not --recursive", None),
+    ("rg --hidden foo", "Bash", "DENY", "rg flag sgrep lacks", None),
+    ("rg -e foo -e bar src", "Bash", "DENY", "several -e patterns", None),
+    ("rg -e -foo src", "Bash", "DENY", "pattern starting with -", None),
+    ('rg "$(whoami)" .', "Bash", "DENY",
+     "command substitution: never auto-approved by a rewrite", None),
+    ("rg foo `pwd`", "Bash", "DENY", "backtick substitution", None),
+    ("rm -rf build && rg foo .", "Bash", "DENY",
+     "only a lone command (or cd &&) is rewritten: allow skips the prompt", None),
+    ("rg foo . ; ls", "Bash", "DENY", "chained after the search", None),
+    ("rg foo <(ls)", "Bash", "DENY", "process substitution", None),
+    ("git log main..HEAD", "Bash", "DENY", "a revision range has no mapping", None),
+    ("git log -- tools/", "Bash", "DENY", "a path-limited log has no mapping", None),
+    ("git log --stat -3", "Bash", "DENY", "--stat has no mapping", None),
+    ("git -C tools log", "Bash", "DENY", "git -C has no mapping", None),
+    ("git diff --cached", "Bash", "DENY", "--cached has no mapping", None),
+    ("git diff main", "Bash", "DENY", "a ref, not a path", None),
+    ("git diff no-such-path", "Bash", "DENY",
+     "unknown word before --: could be a revision", None),
 
     # --- sgrep --plain is a pipe stage, not a reading mode ---------------
     ("sgrep --plain PATCH dev.log", "Bash", "DENY",
@@ -214,14 +304,16 @@ CORPUS = [
      "diff bounded by a pipe into head", "loosen"),
     ("git diff > /tmp/patch.txt", "Bash", "ALLOW",
      "diff redirected to a file costs no tokens", "loosen"),
-    ("git log --oneline", "Bash", "DENY",
-     "oneline with no count and no bounding pipe", None),
+    ("git log --oneline", "Bash", ("REWRITE", "gitbrief log"),
+     "oneline with no count and no bounding pipe", "rewrite"),
     ("git log | head; git diff", "Bash", "DENY",
      "bound applies per command, not across the chain", None),
     ("rg -n needle src > /tmp/out.txt", "Bash", "ALLOW", "redirected search", None),
     ("rg -n needle src | head -5", "Bash", "ALLOW", "bounded search", None),
     ("rg -n needle src | wc -l", "Bash", "ALLOW", "counted search", None),
-    ("rg -n needle src 2>/dev/null", "Bash", "DENY", "stderr isn't stdout", None),
+    # Rewritten (with the stderr redirect kept), not allowed outright.
+    ("rg -n needle src 2>/dev/null", "Bash",
+     ("REWRITE", "sgrep needle src 2>/dev/null"), "stderr isn't stdout", "rewrite"),
     ("ls | grep foo", "Bash", "ALLOW", "pipeline filter", None),
     ("cat file > out.txt", "Bash", "ALLOW", "redirected cat", None),
     ("cat file | head -5", "Bash", "ALLOW", "bounded cat", None),
@@ -332,14 +424,79 @@ def main():
     args = ap.parse_args()
 
     hook = load("guard_hook", args.hook)
+    stub_environment(hook)
     fails = 0
 
+    def check(cmd, tool, want, label):
+        want_kind, want_cmd = (want, None) if isinstance(want, str) else want
+        got, new = run_check(hook, cmd, tool)
+        ok = got == want_kind and (
+            want_cmd is None or (new.endswith(" && " + want_cmd)
+                                 and "echo '[guard: ran " in new))
+        print(f"{'ok  ' if ok else 'FAIL'} [{want_kind:7}] {label}"
+              + ("" if ok else f"  -> got {got} {new or ''}"))
+        return not ok
+
     for cmd, tool, want, label, _ in CORPUS:
-        got = verdict(hook, cmd, tool)
-        ok = got == want
-        fails += not ok
-        print(f"{'ok  ' if ok else 'FAIL'} [{want:5}] {label}"
-              + ("" if ok else f"  -> got {got}"))
+        fails += check(cmd, tool, want, label)
+
+    # Cases that depend on the environment, so they sit outside CORPUS (the
+    # differential runs CORPUS against an unstubbed baseline).
+    if hasattr(hook, "_rewrite"):
+        stub_environment(hook, staged=False)
+        fails += check("git diff", "Bash", ("REWRITE", "gitbrief hunks"),
+                       "plain git diff with nothing staged == git diff HEAD")
+        fails += check("git diff -- tools", "Bash", ("REWRITE", "gitbrief hunks tools"),
+                       "plain git diff -- PATH with nothing staged")
+        hook._suite_available = lambda name: False
+        fails += check("rg -n needle src", "Bash", "DENY",
+                       "suite tool not on PATH: keep the deny")
+        stub_environment(hook)
+
+        # The real entry point: the JSON Claude Code reads. updatedInput
+        # replaces the whole input, so the other fields must survive.
+        if shutil.which("sgrep"):
+            payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                       "tool_input": {"command": "rg -n needle src",
+                                      "description": "search", "timeout": 5000}}
+            r = subprocess.run([sys.executable, args.hook], input=json.dumps(payload),
+                               capture_output=True, text=True, timeout=30)
+            try:
+                out = json.loads(r.stdout)["hookSpecificOutput"]
+                upd = out["updatedInput"]
+                ok = (out["permissionDecision"] == "allow"
+                      and out["hookEventName"] == "PreToolUse"
+                      and upd["command"].endswith(" && sgrep needle src")
+                      and upd["description"] == "search" and upd["timeout"] == 5000)
+            except (ValueError, KeyError, TypeError):
+                ok = False
+            fails += not ok
+            print(f"{'ok  ' if ok else 'FAIL'} main() emits allow + full updatedInput"
+                  + ("" if ok else f"  -> {r.stdout!r:.200}"))
+        else:
+            print("skip main() rewrite JSON: sgrep not on PATH")
+
+        # A rewritten call is logged as the suite tool, tagged so adoption
+        # counts can leave out calls the agent didn't choose.
+        with tempfile.TemporaryDirectory() as root:
+            env = dict(os.environ, LLM_TOOLS_SAVINGS_ROOT=root)
+            note = "echo '[guard: ran `gitbrief log -n 1` instead of git log]' && "
+            for cmd in (note + "gitbrief log -n 1", "gitbrief log -n 1"):
+                payload = {"hook_event_name": "PostToolUse", "tool_name": "Bash",
+                           "session_id": "guard-test", "tool_input": {"command": cmd},
+                           "tool_response": {"stdout": "abc1234 subject (A)"}}
+                subprocess.run([sys.executable, args.hook], input=json.dumps(payload),
+                               capture_output=True, text=True, timeout=30, env=env)
+            try:
+                with open(os.path.join(root, ".savings", "events.jsonl")) as fh:
+                    rows = [json.loads(line) for line in fh]
+                ok = ([r.get("rewritten") for r in rows] == [True, None]
+                      and all(r["tool"] == "gitbrief" for r in rows))
+            except (OSError, ValueError, KeyError):
+                rows, ok = [], False
+            fails += not ok
+            print(f"{'ok  ' if ok else 'FAIL'} savings event tags a rewritten call"
+                  + ("" if ok else f"  -> {rows!r:.200}"))
 
     # Offsets must survive masking: the savings path slices the raw command
     # using indices from a match against the masked one.
@@ -387,13 +544,18 @@ def main():
 
     if args.baseline:
         base = load("guard_baseline", args.baseline)
+        stub_environment(base)
         print(f"\n--- differential vs {args.baseline} ---")
         for cmd, tool, _, label, flip in CORPUS:
             o, n = verdict(base, cmd, tool), verdict(hook, cmd, tool)
             if o == n:
                 continue
-            if o == "DENY" and n == "ALLOW" and flip != "loosen":
+            flips = (flip or "").split(",")
+            if n == "ALLOW" and "loosen" not in flips:
                 print(f"REGRESSION (now allows): {label}: {cmd!r:.60}")
+                fails += 1
+            elif n == "REWRITE" and "rewrite" not in flips:
+                print(f"REGRESSION (now rewrites): {label}: {cmd!r:.60}")
                 fails += 1
             else:
                 print(f"ok   flipped {o}->{n} as intended: {label}")

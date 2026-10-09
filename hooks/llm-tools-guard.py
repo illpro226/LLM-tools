@@ -53,6 +53,14 @@ verdict rejects the whole Bash command including any `&&`-chained steps.
   - Read of a whole file above per-kind size limits (data 8KB, code/docs
     20KB, other 50KB) -> structo / xread / a bounded Read
 
+PreToolUse rewrites instead of denying (Bash only) when a raw grep/rg,
+`git log` or `git diff` maps exactly onto a suite command, word by word:
+the call runs `echo '[guard: ran `...` instead of ...]' && sgrep|gitbrief
+...` via `updatedInput` + `allow`, sparing the re-issue a deny forces. Any
+flag without an exact mapping keeps the deny. `allow` skips the permission
+prompt, so only a lone command (optionally after `cd DIR &&`) with no
+command substitution is ever rewritten. See `_rewrite`.
+
 PostToolUse (Read): at most one nudge per session when a whole-file
 Read of a code/data file >= 6KB was allowed but a suite tool was cheaper.
 
@@ -402,7 +410,8 @@ _STDERR_RE = re.compile(r"(?:^|(?<=\s))2>(?:/dev/null|&1)(?=\s|$)")
 def _split_words(s: str, ps: bool = False):
     """Shell words of one simple command, as (raw, value, literal), or None.
 
-    `raw` is the word exactly as written; `value` is what the
+    `raw` is the word exactly as written, so a rewrite can re-emit it with
+    its quoting (and so its expansion) unchanged; `value` is what the
     program receives; `literal` is False when an unquoted glob, `~`, `$` or
     a `$`/backtick inside double quotes means the value isn't knowable from
     the text. None for an unterminated quote or any unquoted operator
@@ -792,7 +801,306 @@ def deny_shell(command: str, reason: str) -> None:
     deny(reason)
 
 
+# --- rewrites: run the suite tool instead of denying -------------------
+# A deny is cheap to emit and expensive to recover from: the re-issue
+# re-reads the whole context (612 of them in the 2026-10-09 audit, ~21k
+# input-token equivalents each). Where a raw call has an exact suite
+# equivalent the hook runs that instead, via PreToolUse `updatedInput`.
+# "Exact" is checked word by word: every flag has to map, or the call
+# keeps its deny.
+#
+# `updatedInput` needs `permissionDecision: allow`, which skips the
+# permission prompt for the whole rewritten command. So only a call that is
+# one simple command (optionally after `cd DIR &&`) is rewritten, and
+# command substitution is refused outright: the hook must never be the
+# reason anything but a read-only suite call ran unprompted. Bash only —
+# PowerShell's quoting would need its own emitter.
+
+# Only the flags sgrep can honour exactly. "drop" flags ask for something
+# sgrep always does (line numbers, file names); "rec" is grep's -r, which
+# sgrep (like rg) always is; "=x" flags take a value, emitted as --x.
+_GREP_SHORT = {"r": "rec", "R": "rec", "n": "drop", "H": "drop",
+               "i": "-i", "w": "-w", "F": "-F", "E": "E",
+               "l": "--files-only", "C": "=context", "e": "=e"}
+_GREP_LONG = {"recursive": "rec", "dereference-recursive": "rec",
+              "line-number": "drop", "with-filename": "drop",
+              "ignore-case": "-i", "word-regexp": "-w",
+              "fixed-strings": "-F", "extended-regexp": "E",
+              "files-with-matches": "--files-only", "context": "=context",
+              "regexp": "=e", "include": "=glob"}
+# rg: no -r (it is --replace there), and -c lists only matching files, as
+# --counts-only does. grep -c lists every file, zeros included, so it
+# has no mapping.
+_RG_SHORT = {"n": "drop", "H": "drop", "i": "-i", "w": "-w", "F": "-F",
+             "l": "--files-only", "c": "--counts-only", "C": "=context",
+             "t": "=type", "g": "=glob", "e": "=e"}
+_RG_LONG = {"line-number": "drop", "with-filename": "drop",
+            "no-heading": "drop", "ignore-case": "-i", "word-regexp": "-w",
+            "fixed-strings": "-F", "files-with-matches": "--files-only",
+            "count": "--counts-only", "context": "=context", "type": "=type",
+            "glob": "=glob", "regexp": "=e"}
+# Pattern characters whose meaning differs between grep's basic regex and
+# the Rust regex rg runs. A pattern free of them means the same thing in both.
+_BRE_DIVERGENT = frozenset("\\(){}|+?")
+_REWRITE_CD_RE = re.compile(r"cd\s+([^;&|<>()\n]+?)\s*&&\s*")
+# Opens the echoed note; record_savings looks for it to tag the event.
+REWRITE_NOTE = "[guard: ran "
+_STDERR_TAIL_RE = re.compile(r"\s+2>(?:/dev/null|&1)\s*$")
+
+
+def _suite_available(name: str) -> bool:
+    return shutil.which(name) is not None
+
+
+def _map_search(words, base):
+    """`sgrep ...` for a raw grep/rg call with an exact mapping, or None."""
+    tool = words[0][1]
+    is_rg = tool == "rg"
+    short, long_ = (_RG_SHORT, _RG_LONG) if is_rg else (_GREP_SHORT, _GREP_LONG)
+    mode = {"egrep": "E", "fgrep": "F"}.get(tool, "")
+    recursive = is_rg
+    flags, positional, pattern = [], [], None
+    i, opts_done = 1, False
+    while i < len(words):
+        raw, val, literal = words[i]
+        i += 1
+        if opts_done or not val.startswith("-") or val == "-":
+            positional.append((raw, val, literal))
+            continue
+        if raw == "--":
+            opts_done = True
+            continue
+        # Each flag as (action, prefix): prefix is the text before an
+        # attached value (`-C` of `-C3`, `--glob=` of `--glob=*.py`), or
+        # None when the value, if any, is the next word.
+        if val.startswith("--"):
+            name, eq, _ = val[2:].partition("=")
+            act = long_.get(name)
+            if act is None or (eq and act[0] != "="):
+                return None
+            acts = [(act, f"--{name}=" if eq else None)]
+        else:
+            acts = []
+            for k in range(1, len(val)):
+                act = short.get(val[k])
+                if act is None:
+                    return None
+                attached = act[0] == "=" and k + 1 < len(val)
+                acts.append((act, val[:k + 1] if attached else None))
+                if act[0] == "=":
+                    break  # the rest of the cluster is the value
+        for act, prefix in acts:
+            if act == "drop":
+                continue
+            if act == "rec":
+                recursive = True
+                continue
+            if act in ("E", "-F"):
+                if mode and mode != act[-1]:
+                    return None
+                mode = act[-1]
+            if act[0] != "=":
+                if act != "E" and act not in flags:
+                    flags.append(act)
+                continue
+            if prefix:
+                if not raw.startswith(prefix):
+                    return None  # the flag itself was quoted
+                vraw, vval, vlit = raw[len(prefix):], val[len(prefix):], literal
+            else:
+                if i >= len(words):
+                    return None
+                vraw, vval, vlit = words[i]
+                i += 1
+            if not vval or vval.startswith("-"):
+                return None  # sgrep's argparse would read it as a flag
+            if act == "=e":
+                if pattern is not None or (prefix and not vlit):
+                    return None  # several -e patterns OR together; sgrep takes one
+                pattern = (shlex.quote(vval) if prefix else vraw, vval, vlit)
+                continue
+            if act == "=glob" and not is_rg and "/" in vval:
+                return None  # --include matches base names only; -g matches paths
+            flags.append(f"--{act[1:]}={vraw}" if prefix else f"--{act[1:]} {vraw}")
+    if pattern is None:
+        if not positional:
+            return None
+        pattern, positional = positional[0], positional[1:]
+    if "--files-only" in flags and "--counts-only" in flags:
+        return None
+    praw, pval, plit = pattern
+    if pval.startswith("-"):
+        return None
+    if not is_rg and mode != "F":
+        if not plit or "\\" in pval:
+            return None
+        if mode == "" and (set(pval) & _BRE_DIVERGENT or pval.startswith("*")):
+            return None
+        if "{," in pval:
+            return None
+    for raw, val, literal in positional:
+        if val.startswith("-"):
+            return None
+        if not recursive:
+            # Without -r, grep reads only named files (a directory is an
+            # error); sgrep would recurse into one.
+            path = _host_path(val, base) if literal else None
+            if not path or not os.path.isfile(path):
+                return None
+    if not recursive and not positional:
+        return None  # grep with no file and no -r reads stdin
+    return " ".join(["sgrep", *flags, praw, *(w[0] for w in positional)])
+
+
+def _map_git_log(rest):
+    """`gitbrief log ...` for a raw `git log` with an exact mapping, or None.
+
+    gitbrief log is one line per commit (`%h %s (%an)`), so `--oneline`
+    maps to nothing. With no count it shows the last 10, not all history —
+    the bounded view the deny was asking for.
+    """
+    out, count, seen = [], None, set()
+    i = 0
+    while i < len(rest):
+        raw, val, _ = rest[i]
+        i += 1
+        if raw == "--oneline":
+            continue
+        m = re.fullmatch(r"-n?(\d+)|--max-count=(\d+)", raw)
+        if m:
+            count = m.group(1) or m.group(2)
+            continue
+        if raw in ("-n", "--max-count"):
+            if i >= len(rest) or not rest[i][0].isdigit():
+                return None
+            count = rest[i][0]
+            i += 1
+            continue
+        name = raw.partition("=")[0]
+        if name not in ("--grep", "--author") or name in seen:
+            return None  # a revision, path, format, or a repeated filter
+        seen.add(name)
+        if "=" in raw:
+            out.append(raw)
+            continue
+        if i >= len(rest) or rest[i][1].startswith("-") or not rest[i][1]:
+            return None
+        out += [name, rest[i][0]]
+        i += 1
+    if count:
+        out = ["-n", count, *out]
+    return " ".join(["gitbrief", "log", *out])
+
+
+def _nothing_staged(base, paths) -> bool:
+    """True when the index matches HEAD for `paths` (everything if empty).
+
+    `gitbrief hunks` runs `git diff HEAD`; a plain `git diff` compares the
+    working tree with the index. The two agree exactly when nothing is
+    staged, which is the only case a plain `git diff` is rewritten.
+    """
+    if base is None:
+        return False
+    try:
+        r = subprocess.run(["git", "diff", "--cached", "--quiet", "--", *paths],
+                           cwd=base, capture_output=True, timeout=5)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    return r.returncode == 0
+
+
+def _map_git_diff(rest, base):
+    """`gitbrief hunks [FILE...]` for a raw `git diff` with an exact
+    mapping, or None. Takes `[HEAD] [--] [PATH...]` and nothing else."""
+    head, paths, dashdash = False, [], False
+    for raw, val, literal in rest:
+        if not dashdash and raw == "--":
+            dashdash = True
+            continue
+        if not dashdash and raw == "HEAD" and not head and not paths:
+            head = True
+            continue
+        if val.startswith("-") or not val:
+            return None
+        if not dashdash:
+            # Before `--`, git reads a word as a revision unless it names
+            # a path; only an existing path is unambiguous here.
+            path = _host_path(val, base) if literal else None
+            if not path or not os.path.exists(path):
+                return None
+        paths.append((raw, val, literal))
+    if not head and (any(not lit for _, _, lit in paths)
+                     or not _nothing_staged(base, [v for _, v, _ in paths])):
+        return None
+    return " ".join(["gitbrief", "hunks", *(r for r, _, _ in paths)])
+
+
+def _rewrite(tool: str, raw: str, cwd):
+    """The command to run instead of a denied raw call, or None to deny.
+
+    The replacement echoes a one-line `[guard: ...]` note first, so the
+    agent can tell from the output what actually ran and with which flags.
+    """
+    if tool != "Bash" or "`" in raw or "$(" in raw:
+        return None
+    body, prefix, base = raw.strip(), "", cwd or os.getcwd()
+    m = _REWRITE_CD_RE.match(body)
+    if m:
+        cd = _split_words(m.group(1))
+        if not cd or len(cd) != 1:
+            return None
+        target = _host_path(cd[0][1], base) if cd[0][2] else None
+        base = target if target and os.path.isdir(target) else None
+        prefix, body = body[:m.end()], body[m.end():]
+    suffix = ""
+    t = _STDERR_TAIL_RE.search(body)
+    if t:
+        body, suffix = body[:t.start()], body[t.start():]
+    words = _split_words(body)
+    if not words or words[0][0] != words[0][1]:
+        return None
+    head = words[0][1]
+    if head in ("grep", "egrep", "fgrep", "rg"):
+        new, suite, was = _map_search(words, base), "sgrep", head
+    elif head == "git":
+        i = 1
+        while i < len(words) and words[i][0] in ("--no-pager", "-P"):
+            i += 1  # only turns the pager off; gitbrief never pages
+        sub = words[i][0] if i < len(words) else ""
+        if sub == "log":
+            new = _map_git_log(words[i + 1:])
+        elif sub == "diff":
+            new = _map_git_diff(words[i + 1:], base)
+        else:
+            return None
+        suite, was = "gitbrief", "git " + sub
+    else:
+        return None
+    if not new or not _suite_available(suite):
+        return None
+    note = f"{REWRITE_NOTE}`{new}` instead of {was}]"
+    return f"{prefix}echo {shlex.quote(note)} && {new}{suffix}"
+
+
+def allow_rewritten(tool_input: dict, command: str) -> None:
+    """Run `command` in place of the call. `updatedInput` replaces the whole
+    input object, so every other field (description, timeout, ...) is
+    carried over unchanged."""
+    print(json.dumps({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "allow",
+            "permissionDecisionReason":
+                "llm-tools guard rewrote a raw call to its suite equivalent",
+            "updatedInput": {**tool_input, "command": command},
+        }
+    }))
+    sys.exit(0)
+
+
 def check_shell(tool: str, raw_command: str, cwd=None):
+    """Deny the call (exits), or return the command to run in its place
+    (`_rewrite`), or None to let it run as written."""
     # Every rule below reads the masked string, never the raw one: quoted
     # text and heredoc bodies are arguments, not commands. `deny_shell` gets
     # it too — a `;` inside quotes doesn't make the call compound.
@@ -823,6 +1131,9 @@ def check_shell(tool: str, raw_command: str, cwd=None):
             continue
         if sub == "diff" and _diff_is_summary(args):
             continue
+        rewritten = _rewrite(tool, raw_command, cwd)
+        if rewritten:
+            return rewritten
         deny_shell(
             command,
             f"Raw `git {sub}` output is token-heavy. Use the LLM-tools "
@@ -841,6 +1152,9 @@ def check_shell(tool: str, raw_command: str, cwd=None):
         # search must not whitelist an unredirected one chained after it.
         if not _output_reaches_context(_own_pipeline(command, m.end())):
             continue
+        rewritten = _rewrite(tool, raw_command, cwd)
+        if rewritten:
+            return rewritten
         deny_shell(
             command,
             "Raw grep/rg over files dumps unbudgeted lines. Use "
@@ -1592,6 +1906,11 @@ def record_savings(data: dict) -> None:
         "actual_bytes": actual_bytes,
         "baseline_bytes": baseline_bytes,
     }
+    # The guard ran this call in place of a denied raw one (`_rewrite`): the
+    # suite tool ran, but the agent didn't reach for it, so adoption counts
+    # must be able to leave it out. Additive, like "model".
+    if f"echo '{REWRITE_NOTE}" in command:
+        event["rewritten"] = True
     os.makedirs(SAVINGS_DIR, exist_ok=True)
     with open(EVENTS_PATH, "a", encoding="utf-8") as f:
         f.write(json.dumps(event) + "\n")
@@ -1623,7 +1942,10 @@ def main() -> None:
         record_savings(data)
         return
     if tool in ("Bash", "PowerShell"):
-        check_shell(tool, tool_input.get("command") or "", data.get("cwd"))
+        rewritten = check_shell(tool, tool_input.get("command") or "",
+                                data.get("cwd"))
+        if rewritten:
+            allow_rewritten(tool_input, rewritten)
     elif tool == "Read":
         check_read(tool_input)
     elif tool == "Grep":
