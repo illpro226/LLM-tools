@@ -26,8 +26,10 @@ What the rewrite does not cover, by design:
   session transcript): older builds skipped permission checks on rewritten
   input and are reported to ignore `updatedInput`, which with `allow` would
   run the raw dump unprompted. Older or unknown versions keep the deny.
-  npmserv's sessions ran 2.1.281 on 2026-10-09, so it has the short-file
-  allowance but no rewrites until its Claude Code is updated.
+  npmserv's last session ran 2.1.281, but the desktop app, which drives
+  its sessions over SSH, has since staged 2.1.293 there, so rewrites start
+  with its next desktop session. Its terminal `claude` (2.1.251 on
+  2026-10-09) keeps the deny until it is updated.
 - Savings rows for rewritten calls carry `"rewritten": true`: the suite tool
   ran, but the agent didn't choose it, so adoption counts should leave
   them out.
