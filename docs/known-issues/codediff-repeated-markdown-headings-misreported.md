@@ -39,6 +39,15 @@ version, so inserting one version shifts every later pairing by one: each
 `Added` is compared with the previous version's `Added`. This was not
 confirmed in the codediff source.
 
+## Seen again
+
+2026-10-11, bible-atlas. A smaller trigger: one `### Added` subsection inserted
+under an existing `## [Unreleased]`, with no new version heading. The diff was
+`+7 -0`, and codediff reported `Added (body -56 lines)` and `Added (body +43
+lines)` plus a phantom `Added (new section, 17 lines)` near the end of the file.
+A single repeated heading is enough to shift the pairing, which supports the
+guess above.
+
 ## Expected
 
 Sections should be paired by their path through the heading tree
