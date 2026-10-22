@@ -1,5 +1,7 @@
 # runlite cannot run a .sh script on Windows
 
+**RESOLVED 2026-10-21 (runlite v0.7.1)** `.sh`/shebang scripts run through Git Bash.
+
 Status: fixed
 Fixed: 2026-10-21
 Opened: 2026-10-10

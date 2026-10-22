@@ -1,5 +1,7 @@
 # codediff reports dozens of changed sections when a CHANGELOG entry is inserted
 
+**RESOLVED 2026-10-21 (codediff v0.6.3)** Sections pair by heading path, then by content.
+
 Status: fixed
 Fixed: 2026-10-21
 Opened: 2026-10-11

@@ -1,6 +1,6 @@
 # STATUS — LLM-tools
 
-Last updated: 2026-10-09
+Last updated: 2026-10-21
 
 Written to be read by an agent starting cold. Keep it under a screen. Each
 tool's own `tools/<name>/STATUS.md` is the authority on that tool — this file is
@@ -23,7 +23,7 @@ the suite.
   contract at 80 lines, `CLAUDE.md` is one line, all six doc kinds exist, and
   both gates run.
 - `python scripts/test_all.py` runs every suite in parallel and states the
-  result in one screen: all nine pass, 548 tests, 2026-10-09.
+  result in one screen: all nine pass, 565 tests, 2026-10-21.
 - The 2026-10-08 review's 24 known issues and 9 older ones are fixed and
   archived (2026-10-09), each pinned by a test that fails on the previous
   version. Among them: codediff filed a URL swap as a comment-only edit;
@@ -33,6 +33,11 @@ the suite.
   CHANGELOG has the details. One issue stays open on purpose:
   `bounded-builtin-calls-treated-as-equivalent-to-sgrep` waits on usage
   data, not code.
+- 2026-10-21: the three issues filed 2026-10-10..12 are fixed and archived:
+  runlite runs `.sh` scripts through Git Bash (v0.7.1); xread, repoindex and
+  codediff read Rust symbols (xread v0.7.0, repoindex v0.1.8, codediff v0.6.2;
+  symbols only, no Rust call graph, and `repoindex build` still skips `.rs`);
+  codediff pairs markdown sections by heading path (v0.6.3).
 - A review on 2026-09-24 fixed bugs in all nine tools — among them
   an sgrep budget loop quadratic in matching files (8 minutes at 20,000),
   an sgrep stderr deadlock, structo and xread misreading UTF-8 BOM files,
@@ -76,7 +81,8 @@ the suite.
 - Review follow-ups (suggestions, not decided):
   - One shared copy of duplicated code, or a test that fails when copies
     differ. The JS scanner is in 4 tools, and `_git`/`fit` are repeated.
-    Two of the bugs were copies drifting.
+    Two of the bugs were copies drifting. The Rust scanner is now in 2 tools
+    (`xread.parse_rust`, `repoindex.extract._extract_rust`) and adds to that.
   - A shared odd-input fixture set (BOM, CRLF, `\f`, spaces/quotes in
     paths, binary, empty) run against every tool.
   - One suite rule: exit 0 = found, 1 = none, 2 = error, never a traceback.

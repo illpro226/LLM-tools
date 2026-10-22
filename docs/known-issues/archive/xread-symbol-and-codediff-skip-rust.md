@@ -1,5 +1,7 @@
 # xread --symbol and codediff do not read Rust
 
+**RESOLVED 2026-10-21 (xread v0.7.0, repoindex v0.1.8, codediff v0.6.2)** Rust parsers added; symbols only.
+
 Status: fixed
 Fixed: 2026-10-21
 Opened: 2026-10-12

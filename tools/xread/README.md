@@ -7,7 +7,8 @@ whole-file reads.
 
 Single-file Python CLI, stdlib only. Python is parsed with `ast` (exact
 spans, decorators and attached comments included); JS/TS with a
-brace-tracking heuristic scanner; markdown headings are treated as just
+brace-tracking heuristic scanner; Rust (items, `impl` methods as
+`Type.method`, doc comments and attributes attached) with a similar one; markdown headings are treated as just
 another symbol kind; Prisma schema blocks (`model`, `enum`, `type`,
 `view`, `generator`, `datasource`) with a flat block scanner.
 
