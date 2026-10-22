@@ -35,7 +35,7 @@ import subprocess
 import sys
 import time
 
-__version__ = "0.7.0"
+__version__ = "0.7.1"
 
 EXIT_INTERNAL = 125   # runlite's own failure, never the wrapped command's
 EXIT_NOT_FOUND = 127
@@ -1307,10 +1307,49 @@ def _resolve_windows_cmd(cmd):
     them. Resolve argv[0] the way a shell would; leave it unchanged when
     nothing matches so the not-found path still reports the bare name
     (known-issue runlite-npx-not-found-windows)."""
+    script = _shell_script_runner(cmd[0])
+    if script:
+        return [script, cmd[0]] + cmd[1:]
     resolved = shutil.which(cmd[0])
     if resolved:
         return [resolved] + cmd[1:]
     return cmd
+
+
+def _git_bash():
+    """Git for Windows' bash.exe, found from git on PATH. Bare `bash` is not
+    used: it can resolve to WSL's System32 launcher, a different filesystem."""
+    git = shutil.which("git")
+    if not git:
+        return None
+    # git.exe sits in <root>\cmd, <root>\bin or <root>\<arch>\bin depending
+    # on the install, so walk up until a root has bin\bash.exe.
+    here = os.path.dirname(os.path.abspath(git))
+    for _ in range(3):
+        here = os.path.dirname(here)
+        for rel in ("bin", "usr/bin"):
+            cand = os.path.join(here, rel, "bash.exe")
+            if os.path.isfile(cand):
+                return cand
+    return None
+
+
+def _shell_script_runner(arg0):
+    """CreateProcess cannot run a shebang script (WinError 193). Return Git
+    Bash's bash.exe when arg0 is an existing file that is a .sh or starts
+    with a `#!` line naming sh/bash; None otherwise."""
+    if not os.path.isfile(arg0):
+        return None
+    is_script = arg0.lower().endswith(".sh")
+    if not is_script:
+        try:
+            with open(arg0, "rb") as fh:
+                first = fh.readline(200)
+        except OSError:
+            return None
+        is_script = (first.startswith(b"#!")
+                     and re.search(rb"\b(ba|z|da)?sh\b", first) is not None)
+    return _git_bash() if is_script else None
 
 
 def _split_argv(argv):

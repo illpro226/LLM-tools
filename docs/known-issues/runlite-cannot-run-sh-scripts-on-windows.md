@@ -1,6 +1,7 @@
 # runlite cannot run a .sh script on Windows
 
-Status: open
+Status: fixed
+Fixed: 2026-10-21
 Opened: 2026-10-10
 
 ## What broke
@@ -34,4 +35,6 @@ which resolves to WSL on this workstation.
 
 ## What changed
 
-Nothing yet.
+runlite v0.7.1: `_shell_script_runner` sends a `.sh` or `#!` sh/bash argv[0] through
+Git Bash's `bash.exe`, located by walking up from `git` on PATH (never bare `bash`).
+Verified: `runlite -- ./rl_demo.sh` reports exit 3 with the log tail.

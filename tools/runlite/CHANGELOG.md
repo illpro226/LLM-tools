@@ -1,5 +1,9 @@
 # runlite Changelog
 
+- 2026-10-21: v0.7.1 — on Windows, a `.sh` file or `#!` sh/bash script as
+  argv[0] now runs through Git Bash's `bash.exe` instead of failing with
+  WinError 193 (known-issue runlite-cannot-run-sh-scripts-on-windows).
+  1 new test (96 total).
 - 2026-10-09: v0.7.0 — repeats collapse. v0.6.0's default budget
   capped the 3,000-warning run at ~2,000 tokens, but those tokens were
   still 230 copies of one fact. Problems that differ only in numbers or

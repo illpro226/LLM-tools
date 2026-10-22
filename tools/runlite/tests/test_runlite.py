@@ -77,6 +77,23 @@ def test_resolve_windows_cmd(monkeypatch):
     assert runlite._resolve_windows_cmd(["nosuch", "-x"]) == ["nosuch", "-x"]
 
 
+def test_resolve_shell_script_uses_git_bash(tmp_path, monkeypatch):
+    # known-issue runlite-cannot-run-sh-scripts-on-windows: a .sh file or a
+    # `#!` sh/bash script goes through Git Bash; other files are untouched.
+    bash = r"C:\Git\bin\bash.exe"
+    monkeypatch.setattr(runlite, "_git_bash", lambda: bash)
+    monkeypatch.setattr(runlite.shutil, "which", lambda name: None)
+    sh = tmp_path / "deploy.sh"
+    sh.write_text("echo hi\n")
+    shebang = tmp_path / "build"
+    shebang.write_text("#!/usr/bin/env bash\necho hi\n")
+    other = tmp_path / "tool"
+    other.write_text("#!/usr/bin/env python\n")
+    assert runlite._resolve_windows_cmd([str(sh), "a"]) == [bash, str(sh), "a"]
+    assert runlite._resolve_windows_cmd([str(shebang)]) == [bash, str(shebang)]
+    assert runlite._resolve_windows_cmd([str(other)]) == [str(other)]
+
+
 def test_windows_cmd_shim_runs(tmp_path, capsys, monkeypatch):
     # End-to-end repro of known-issue runlite-npx-not-found-windows: a bare
     # name that only exists as a .cmd shim on PATH must spawn, not 127.
