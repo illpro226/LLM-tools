@@ -45,7 +45,7 @@ try:
 except ImportError:  # pragma: no cover - Python < 3.11
     tomllib = None
 
-__version__ = "0.6.2"
+__version__ = "0.6.3"
 
 # ADR-007: the token cap is on by default. A pre-commit summary is read
 # while the context already holds the work that produced the diff, so it
@@ -747,15 +747,16 @@ def _is_markdown(path):
 def _md_sections(src):
     """[{key, title, line, body, code}] for one markdown file.
 
-    `key` carries the heading level and an occurrence index so two `##
-    Usage` sections under different parents stay distinct. `code` is the
+    `group` is the heading path (level and title of every ancestor), so the
+    `### Fixed` under `## [1.2.2]` is not the one under `## [1.2.1]`; `key`
+    adds an occurrence index for a title repeated under one parent. `code` is the
     section's fenced-block lines, tracked separately: a changed command in
     a README or AGENTS.md block is executable content, and the
     highest-value markdown edit to surface.
     """
-    sections, seen = [], {}
-    cur = {"key": _MD_PREAMBLE, "title": _MD_PREAMBLE, "line": 1,
-           "body": [], "code": []}
+    sections, seen, trail = [], {}, []
+    cur = {"key": _MD_PREAMBLE, "group": _MD_PREAMBLE,
+           "title": _MD_PREAMBLE, "line": 1, "body": [], "code": []}
     fence = None
     for i, line in enumerate(_split_lines(src), 1):
         m = _MD_FENCE_RE.match(line)
@@ -778,19 +779,70 @@ def _md_sections(src):
         if cur["body"] or cur["code"] or cur["key"] != _MD_PREAMBLE:
             sections.append(cur)
         level, title = len(h.group(1)), h.group(2).strip()
-        n = seen[(level, title)] = seen.get((level, title), 0) + 1
-        cur = {"key": "%d/%s/%d" % (level, title, n), "title": title,
+        while trail and trail[-1][0] >= level:
+            trail.pop()
+        trail.append((level, title))
+        group = "/".join("%d:%s" % t for t in trail)
+        n = seen[group] = seen.get(group, 0) + 1
+        cur = {"key": "%s/%d" % (group, n), "group": group, "title": title,
                "line": i, "body": [], "code": []}
     if cur["body"] or cur["code"] or cur["key"] != _MD_PREAMBLE:
         sections.append(cur)
     return sections
 
 
+def _pair_sections(before, after):
+    """([(old, new)], added, removed), all in document order.
+
+    Sections pair within a heading-path group. Where a group repeats (two
+    `### Added` under one version), identical sections pair first, then the
+    most similar, then what is left in order: an insertion then reads as one
+    new section instead of shifting every later pairing by one.
+    """
+    def by_group(secs):
+        groups = {}
+        for s in secs:
+            groups.setdefault(s["group"], []).append(s)
+        return groups
+
+    bg, ag = by_group(before), by_group(after)
+    match = {}  # id(new) -> old
+    for group, news in ag.items():
+        olds = bg.get(group, [])
+        free_o, free_n = list(olds), list(news)
+        content = lambda s: (s["body"], s["code"])
+        for n in list(free_n):
+            for o in free_o:
+                if content(o) == content(n):
+                    match[id(n)] = o
+                    free_o.remove(o)
+                    free_n.remove(n)
+                    break
+        scored = sorted(
+            ((difflib.SequenceMatcher(
+                None, o["body"] + o["code"], n["body"] + n["code"],
+                autojunk=False).ratio(), -j, -k, o, n)
+             for j, o in enumerate(free_o) for k, n in enumerate(free_n)),
+            key=lambda t: t[:3], reverse=True)
+        for ratio, _, _, o, n in scored:
+            if ratio >= 0.5 and o in free_o and n in free_n:
+                match[id(n)] = o
+                free_o.remove(o)
+                free_n.remove(n)
+        for o, n in list(zip(free_o, free_n)):
+            match[id(n)] = o
+    paired_old = {id(o) for o in match.values()}
+    pairs = [(match[id(n)], n) for n in after if id(n) in match]
+    added = [n for n in after if id(n) not in match]
+    removed = [o for o in before if id(o) not in paired_old]
+    return pairs, added, removed
+
+
 def analyze_markdown(entry, before_src, after_src, out):
     """Heading-level deltas for one markdown file, into the docs section."""
     path = entry["path"]
-    before = {s["key"]: s for s in _md_sections(before_src)}
-    after = {s["key"]: s for s in _md_sections(after_src)}
+    before = _md_sections(before_src)
+    after = _md_sections(after_src)
 
     def add(text, line):
         out["docs"].append({"text": text, "path": path, "line": line})
@@ -807,21 +859,16 @@ def analyze_markdown(entry, before_src, after_src, out):
             % (len(before), "" if len(before) == 1 else "s"), 1)
         return
 
-    for key, sec in after.items():
-        if key in before:
-            continue
+    pairs, added, removed = _pair_sections(before, after)
+    for sec in added:
         n = len(sec["body"])
         add("+ %s (new section%s)"
             % (sec["title"],
                ", %d line%s" % (n, "" if n == 1 else "s") if n else ""),
             sec["line"])
-    for key, sec in before.items():
-        if key not in after:
-            add("- %s (section removed)" % sec["title"], sec["line"])
-    for key, sec in after.items():
-        old = before.get(key)
-        if old is None:
-            continue
+    for sec in removed:
+        add("- %s (section removed)" % sec["title"], sec["line"])
+    for old, sec in pairs:
         body_moved = old["body"] != sec["body"]
         code_moved = old["code"] != sec["code"]
         if not (body_moved or code_moved):

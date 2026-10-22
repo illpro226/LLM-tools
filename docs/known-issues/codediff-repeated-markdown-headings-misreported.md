@@ -1,6 +1,7 @@
 # codediff reports dozens of changed sections when a CHANGELOG entry is inserted
 
-Status: open
+Status: fixed
+Fixed: 2026-10-21
 Opened: 2026-10-11
 
 ## What broke
@@ -56,4 +57,4 @@ pure insertion should report one new section and nothing else.
 
 ## What changed
 
-Nothing yet.
+codediff v0.6.3: section keys carry the heading path, and a title repeated under one parent is paired by content (identical, then most similar, then order). Confirmed cause: `_md_sections` keyed on `level/title/occurrence`. Tests insert a version entry and a second `### Added` under one parent; both failed on v0.6.2 and now report only the new sections.

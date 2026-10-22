@@ -688,3 +688,55 @@ def test_rust_change_is_analyzed_not_skipped(tmp_path):
     assert "len" in proc.stdout
     # the same body under a new name reads as a rename, not add + remove
     assert "old_helper" in proc.stdout and "new_helper" in proc.stdout
+
+
+def _changelog(*versions):
+    out = ["# Changelog", ""]
+    for ver, added, fixed in versions:
+        out += ["## [%s]" % ver, "", "### Added", ""]
+        out += ["- added %s %d" % (ver, k) for k in range(added)]
+        out += ["", "### Fixed", ""]
+        out += ["- fixed %s %d" % (ver, k) for k in range(fixed)]
+        out.append("")
+    return "\n".join(out)
+
+
+def test_markdown_inserted_version_is_one_new_section(tmp_path):
+    """known-issue codediff-repeated-markdown-headings-misreported: a new
+    version entry shifted every later `### Added`/`### Fixed` pairing."""
+    old = _changelog(("1.2.0", 4, 3), ("1.1.0", 5, 2), ("1.0.0", 6, 1))
+    work = _tiny_repo(tmp_path, {"CHANGELOG.md": old})
+    write(work, "CHANGELOG.md",
+          _changelog(("1.3.0", 2, 1), ("1.2.0", 4, 3), ("1.1.0", 5, 2),
+                     ("1.0.0", 6, 1)))
+    doc = run_json(work)
+    assert [e["text"] for e in doc["docs"]] == [
+        "+ [1.3.0] (new section)",
+        "+ Added (new section, 2 lines)",
+        "+ Fixed (new section, 1 line)",
+    ]
+
+
+def test_markdown_repeated_heading_under_one_parent_pairs_by_content(
+        tmp_path):
+    """A second `### Added` inserted above an existing one under the same
+    version is one new section, not an edit of both."""
+    old = ("## [Unreleased]\n\n### Added\n\n- a\n- b\n- c\n\n"
+           "### Fixed\n\n- x\n")
+    new = ("## [Unreleased]\n\n### Added\n\n- brand new 1\n- brand new 2\n\n"
+           "### Added\n\n- a\n- b\n- c\n\n### Fixed\n\n- x\n")
+    work = _tiny_repo(tmp_path, {"CHANGELOG.md": old})
+    write(work, "CHANGELOG.md", new)
+    doc = run_json(work)
+    assert [e["text"] for e in doc["docs"]] == [
+        "+ Added (new section, 2 lines)"]
+
+
+def test_markdown_edit_in_repeated_section_still_reported(tmp_path):
+    old = _changelog(("1.1.0", 3, 1), ("1.0.0", 3, 1))
+    work = _tiny_repo(tmp_path, {"CHANGELOG.md": old})
+    write(work, "CHANGELOG.md", old.replace("- added 1.0.0 0",
+                                            "- added 1.0.0 0\n- extra"))
+    doc = run_json(work)
+    assert [e["text"] for e in doc["docs"]] == [
+        "~ Added (body +1 line)"]

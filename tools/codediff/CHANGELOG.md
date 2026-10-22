@@ -1,5 +1,13 @@
 # codediff Changelog
 
+- 2026-10-21: v0.6.3 - **A repeated markdown heading no longer shifts every
+  pairing.** Sections were keyed by level, title and occurrence number, so a
+  new `## [1.3.0]` entry made each later `### Added` pair with the previous
+  version's, and a changelog insertion read as ~40 rewritten sections. Keys now
+  carry the heading path (`## [1.2.2] > ### Fixed`), and a title repeated under
+  one parent pairs identical sections first, then the most similar, then in
+  order. An insert-only changelog edit reports only the new sections. 3 new
+  tests (74 total) (known-issue codediff-repeated-markdown-headings-misreported).
 - 2026-10-21: v0.6.2 - **Rust changes are analyzed.** A change to `.rs` files
   was listed under `not analyzed` because repoindex had no Rust extractor.
   repoindex v0.1.8 now supplies symbols, so API, removed and behavior sections
