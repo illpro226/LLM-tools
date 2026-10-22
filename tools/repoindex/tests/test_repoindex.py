@@ -744,3 +744,19 @@ def test_bom_gitignore_keeps_its_first_rule(tmp_path):
     cli.build(str(tmp_path))
     conn = _connect(tmp_path)
     assert _rows(conn, "SELECT path FROM files") == [("keep.py",)]
+
+
+def test_rust_symbols_have_spans_and_qualified_methods():
+    src = ("pub struct Doc {\n    t: String,\n}\n\n"
+           "impl Doc {\n    pub fn new() -> Self {\n"
+           "        let c = '{';\n        Doc { t: String::new() }\n    }\n}\n\n"
+           "fn helper() {}\n")
+    ef = extract.extract("a.rs", src)
+    assert ef.language == "rust"
+    spans = {s.qualname: (s.kind, s.line_start, s.line_end, s.exported)
+             for s in ef.symbols}
+    assert spans == {
+        "a.rs::Doc": ("class", 1, 3, True),
+        "a.rs::Doc.new": ("method", 6, 9, True),
+        "a.rs::helper": ("func", 12, 12, False),
+    }

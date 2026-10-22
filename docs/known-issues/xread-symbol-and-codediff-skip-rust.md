@@ -1,6 +1,7 @@
 # xread --symbol and codediff do not read Rust
 
-Status: open
+Status: fixed
+Fixed: 2026-10-21
 Opened: 2026-10-12
 
 ## What broke
@@ -25,8 +26,8 @@ hook points to, and it is the one that fails.
 
 ## Why
 
-Unknown. Probably no Rust grammar or symbol table in either tool.
+Confirmed: neither tool had a Rust parser (xread has none in `parser_for`; codediff takes symbols from `repoindex.extract`, which only knew Python, JS/TS and Go).
 
 ## What changed
 
-Nothing yet.
+xread v0.7.0 added `parse_rust` (`--symbol`, `--headings`, `--query` work on `.rs`). repoindex v0.1.8 added a symbols-only Rust extractor, so codediff v0.6.2 reports API/removed/behavior changes for Rust. Verified on a scratch repo: a signature change, a body change and a rename all appear, with no "not analyzed" line. Still not done: Rust refs/imports (call graph), and `repoindex build` still skips `.rs`.

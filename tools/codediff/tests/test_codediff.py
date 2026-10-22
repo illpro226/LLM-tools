@@ -668,3 +668,23 @@ def test_form_feed_does_not_misplace_a_body_change(tmp_path):
     doc = run_json(work)
     assert [(e["text"], e["line"]) for e in doc["behavior"]] == [
         ("~ f()  body changed", 3)]
+
+
+def test_rust_change_is_analyzed_not_skipped(tmp_path):
+    """known-issue xread-symbol-and-codediff-skip-rust: a .rs change was
+    listed under 'not analyzed' instead of read as API/behavior/removed."""
+    base = ("pub struct Doc {\n    text: String,\n}\n\n"
+            "impl Doc {\n    pub fn len(&self) -> usize {\n"
+            "        self.text.len()\n    }\n}\n\n"
+            "pub fn old_helper() -> u8 {\n    1\n}\n")
+    work = _tiny_repo(tmp_path, {"src/lib.rs": base})
+    write(work, "src/lib.rs",
+          base.replace("len(&self)", "len(&self, trim: bool)")
+              .replace("self.text.len()", "if trim { 0 } else { 1 }")
+              .replace("old_helper", "new_helper"))
+    proc = run(work)
+    assert proc.returncode == 0, proc.stderr
+    assert "not analyzed" not in proc.stdout
+    assert "len" in proc.stdout
+    # the same body under a new name reads as a rename, not add + remove
+    assert "old_helper" in proc.stdout and "new_helper" in proc.stdout

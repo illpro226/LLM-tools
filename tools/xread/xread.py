@@ -35,10 +35,11 @@ import os
 import re
 import sys
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 PY_EXTS = {".py", ".pyi"}
 TS_EXTS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"}
+RUST_EXTS = {".rs"}
 MD_EXTS = {".md", ".markdown"}
 PRISMA_EXTS = {".prisma"}
 
@@ -310,6 +311,156 @@ def parse_ts(source, lines):
     return symbols
 
 
+# -------------------------------------------------------------- rust parser
+# Brace-counting like parse_ts, with Rust's own noise: nested block comments,
+# raw strings, char literals (`'x'`) that must not be mistaken for lifetimes
+# (`'a`), and items that end at `;` instead of a brace (unit/tuple structs,
+# consts, trait method signatures, `mod x;`).
+
+_RS_CHAR = re.compile(r"'(?:\\[^']*|[^\\'])'")
+_RS_RAW = re.compile(r'b?r(#*)"')
+_RS_DECL = re.compile(
+    r'^(?:pub(?:\([^)]*\))?\s+)?'
+    r'(?:(?:default|const|async|unsafe|extern(?:\s*"")?)\s+)*'
+    r'(fn|struct|enum|trait|union|mod|type|static|const|macro_rules!)\s*(\w+)')
+_RS_IMPL = re.compile(r"^(?:unsafe\s+)?impl\b\s*(.*)$")
+_RS_CONTAINERS = {"impl", "trait", "mod"}
+
+
+def _strip_rs_noise(line, state):
+    """Remove strings, chars and comments so brace counting sees only code."""
+    out = []
+    i, n = 0, len(line)
+    while i < n:
+        if state["comment"]:
+            if line.startswith("*/", i):
+                state["comment"] -= 1
+                i += 2
+            elif line.startswith("/*", i):
+                state["comment"] += 1
+                i += 2
+            else:
+                i += 1
+            continue
+        if state["raw"] is not None:
+            end = line.find('"' + state["raw"], i)
+            if end == -1:
+                return "".join(out)
+            i = end + 1 + len(state["raw"])
+            state["raw"] = None
+            continue
+        if state["str"]:
+            j = i
+            while j < n and line[j] != '"':
+                j += 2 if line[j] == "\\" else 1
+            if j >= n:
+                return "".join(out)
+            state["str"] = False
+            i = j + 1
+            continue
+        if line.startswith("//", i):
+            break
+        if line.startswith("/*", i):
+            state["comment"] = 1
+            i += 2
+            continue
+        ch = line[i]
+        prev = line[i - 1] if i else " "
+        if ch in "rb" and not (prev.isalnum() or prev == "_"):
+            m = _RS_RAW.match(line, i)
+            if m:
+                state["raw"] = m.group(1)
+                i = m.end()
+                continue
+        if ch == '"':
+            state["str"] = True
+            i += 1
+            continue
+        if ch == "'":
+            m = _RS_CHAR.match(line, i)
+            if m:
+                i = m.end()
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _rs_impl_name(rest):
+    """`<T> Trait<T> for Foo<T> where ..` -> Foo; `Foo<T>` -> Foo."""
+    rest = rest.strip()
+    if rest.startswith("<"):
+        depth = 0
+        for k, ch in enumerate(rest):
+            depth += (ch == "<") - (ch == ">")
+            if depth == 0:
+                rest = rest[k + 1:].strip()
+                break
+    if " for " in rest:
+        rest = rest.split(" for ", 1)[1]
+    m = re.match(r"[&\s]*(?:mut\s+|dyn\s+)?([\w:]+)", rest)
+    return m.group(1).split("::")[-1] if m else None
+
+
+def parse_rust(source, lines):
+    symbols = []
+    stack = []  # open items: [sym, depth_before, pdepth_before, seen_brace]
+    depth = pdepth = 0
+    state = {"comment": 0, "raw": None, "str": False}
+
+    for i, raw in enumerate(lines, 1):
+        code = _strip_rs_noise(raw, state).strip()
+
+        decl = None
+        # Only file scope and the bodies of impl/trait/mod are declaration
+        # sites; items nested in a fn body are noise.
+        at_site = (not stack) if depth == 0 else (
+            stack and stack[-1][0]["kind"] in _RS_CONTAINERS
+            and depth == stack[-1][1] + 1)
+        if at_site:
+            m = _RS_IMPL.match(code)
+            if m:
+                name = _rs_impl_name(m.group(1))
+                if name:
+                    decl = ("impl", name)
+            else:
+                m = _RS_DECL.match(code)
+                if m:
+                    kind, name = m.group(1), m.group(2)
+                    if kind == "macro_rules!":
+                        kind = "macro"
+                    elif kind == "fn" and stack and stack[-1][0]["kind"] in (
+                            "impl", "trait"):
+                        kind = "method"
+                    decl = (kind, name)
+
+        if decl:
+            kind, name = decl
+            start = _extend_comments(lines, i, ("//", "#[", "/*", "* ", "*/"))
+            qual = ".".join(s["name"] for s, _, _, _ in stack)
+            qual = (qual + "." if qual else "") + name
+            sym = {"name": name, "qual": qual, "kind": kind, "start": start,
+                   "end": i, "top": not stack}
+            symbols.append(sym)
+            stack.append([sym, depth, pdepth, False])
+
+        depth += code.count("{") - code.count("}")
+        pdepth += (code.count("(") + code.count("[")
+                   - code.count(")") - code.count("]"))
+        if stack and "{" in code:
+            stack[-1][3] = True
+        while stack:
+            sym, d0, p0, seen = stack[-1]
+            if depth <= d0 and pdepth <= p0 and (seen or code.endswith(";")):
+                sym["end"] = i
+                stack.pop()
+            else:
+                break
+    for entry in stack:  # unterminated (parse imperfection): close at EOF
+        entry[0]["end"] = len(lines)
+    return symbols
+
+
 # ---------------------------------------------------------- markdown parser
 
 # The closing `#` run is optional syntax (CommonMark 4.2), not part of the
@@ -396,6 +547,8 @@ def parser_for(path):
         return parse_python
     if ext in TS_EXTS:
         return parse_ts
+    if ext in RUST_EXTS:
+        return parse_rust
     if ext in MD_EXTS:
         return parse_markdown
     if ext in PRISMA_EXTS:
@@ -701,7 +854,7 @@ def cmd_headings(files, max_tokens):
         if parse is None:
             raise XreadError(
                 "%s: --headings needs a file xread can parse "
-                "(python, js/ts, markdown, prisma)" % path)
+                "(python, js/ts, rust, markdown, prisma)" % path)
         if not symbols:
             # Empty stdout and exit 0 read as "the tool broke" as easily
             # as "the file has no outline".

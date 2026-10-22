@@ -158,6 +158,64 @@ def test_symbol_prisma_enum_and_generator(capsys):
     assert 'provider = "prisma-client-js"' in out
 
 
+def test_symbol_rust_struct_with_doc_and_attribute(capsys):
+    # known-issue xread-symbol-and-codediff-skip-rust
+    code, out, _ = run([fx("sample.rs"), "--symbol", "Document"], capsys)
+    assert code == 0
+    start = lineno("sample.rs", "/// A parsed document.")
+    end = lineno("sample.rs", "label: &'static str,") + 1
+    assert out.splitlines()[0] == header("sample.rs", start, end)
+    assert "#[derive(Debug, Clone)]" in out
+    assert "pub fn new" not in out.split("pub struct Document")[0]
+
+
+def test_symbol_rust_method_and_noise_in_body(capsys):
+    # Char literals ('{', '"'), a raw string, and nested block comments hold
+    # braces that must not move the span end.
+    code, out, _ = run([fx("sample.rs"), "--symbol", "Document.new"], capsys)
+    assert code == 0
+    start = lineno("sample.rs", "/// Build one.")
+    end = lineno("sample.rs", "Document { text: text.to_string()") + 1
+    assert out.splitlines()[0] == header("sample.rs", start, end)
+    assert out.rstrip().endswith("}")
+
+
+def test_symbol_rust_multiline_signature_and_where(capsys):
+    code, out, _ = run([fx("sample.rs"), "--symbol", "Document.len"], capsys)
+    assert code == 0
+    assert "where" in out and "self.text.len()" in out
+    assert out.rstrip().endswith("}")
+    assert "impl<T" not in out
+
+
+def test_symbol_rust_braceless_items(capsys):
+    for name, needle in (("Marker", "pub struct Marker;"),
+                         ("Pair", "u32,"), ("LIMIT", "pub const LIMIT"),
+                         ("NAMES", '"b}",')):
+        code, out, _ = run([fx("sample.rs"), "--symbol", name], capsys)
+        assert code == 0, name
+        assert needle in out, name
+        assert "pub enum Kind" not in out, name
+
+
+def test_symbol_rust_impl_named_for_its_type(capsys):
+    # `impl<T> Render for Wrapper<T>` is Wrapper's impl, not Render's.
+    code, out, _ = run([fx("sample.rs"), "--symbol", "Wrapper.render"],
+                       capsys)
+    assert code == 0
+    assert 'format!("{:?}", self.0)' in out
+    assert len(headers_in(out)) == 1
+
+
+def test_symbol_rust_nested_mod_macro_and_async_fn(capsys):
+    for name, needle in (("inner.deep", "pub fn deep"),
+                         ("twice", "($e, $e)"),
+                         ("spawn", "pub async unsafe fn spawn")):
+        code, out, _ = run([fx("sample.rs"), "--symbol", name], capsys)
+        assert code == 0, name
+        assert needle in out, name
+
+
 def test_symbol_unsupported_filetype_errors(tmp_path, capsys):
     target = tmp_path / "notes.txt"
     target.write_text("hello\n")

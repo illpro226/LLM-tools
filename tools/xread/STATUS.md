@@ -1,6 +1,6 @@
 # xread Status
 
-Implemented (v0.6.0) and passing tests. A call with no mode flag defaults to
+Implemented (v0.7.0) and passing tests. A call with no mode flag defaults to
 `--headings` (v0.4.1) rather than erroring.
 
 - `xread.py` — single-file CLI covering all PRD modes plus the markdown mode
@@ -33,9 +33,9 @@ Implemented (v0.6.0) and passing tests. A call with no mode flag defaults to
 - Empty results say so: a `--query` miss prints `no blocks match ...`
   and exits 1 (like sgrep); `--headings` on a file with no symbols says
   `no symbols`; `--top` below 1 is a usage error.
-- Tests: `tests/test_xread.py` (71 tests) against fixtures in
+- Tests: `tests/test_xread.py` (77 tests) against fixtures in
   `tests/fixtures/` (sample.py, sample.ts, module_consts.ts, doc.md,
-  rank.md, api.md, schema.prisma, generated big.py).
+  rank.md, api.md, schema.prisma, sample.rs, generated big.py).
 
 Not done / later: no packaging or PATH install story; TS parser does not
 handle Allman-style braces or multi-line arrow parameter lists; no

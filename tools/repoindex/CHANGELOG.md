@@ -1,5 +1,12 @@
 # repoindex Changelog
 
+- 2026-10-21: v0.1.8 - **`extract` reads Rust symbols.** `.rs` is detected and
+  parsed into symbols with brace-counted spans (struct/enum/union as `class`,
+  trait as `interface`, fn/macro as `func`, impl and trait fns as
+  `Type.method`). Symbols only: no refs, imports or inherits, and `.rs` is not
+  in the `walk` extension list, so `repoindex build` still skips Rust and the
+  change reaches only codediff, which calls `extract` directly. 1 new test
+  (65 total) (known-issue xread-symbol-and-codediff-skip-rust).
 - 2026-10-09: v0.1.7 — fixes pinned by tests that fail on v0.1.6.
   **Every symbol after a multi-line template literal was lost.** A `{`
   inside the literal raised the brace depth for good, so nothing later

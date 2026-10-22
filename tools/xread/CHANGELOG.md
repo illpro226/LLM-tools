@@ -1,5 +1,14 @@
 # xread Changelog
 
+- 2026-10-21: v0.7.0 - **`--symbol` reads Rust.** `.rs` files had no parser, so
+  `xread FILE.rs --symbol NAME` refused with `unsupported file type` and a 30 KB
+  file could only be read in two calls (sgrep, then Read). `parse_rust` finds
+  fn/struct/enum/trait/union/mod/type/const/static/macro_rules! and impl-block
+  methods (`Type.method`, an `impl Trait for Type` belongs to `Type`), attaches
+  doc comments and `#[attrs]`, and ends braceless items (`struct P;`, consts,
+  trait signatures) at their `;`. Char literals, lifetimes, raw strings and
+  nested block comments no longer move a span end. 6 new tests (77 total)
+  (known-issue xread-symbol-and-codediff-skip-rust).
 - 2026-10-09: v0.6.0 — fixes for four known issues, each pinned by a test
   that fails on v0.5.0.
   **TypeScript module constants were not symbols.** The 2026-09-11

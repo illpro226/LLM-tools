@@ -1,5 +1,10 @@
 # codediff Changelog
 
+- 2026-10-21: v0.6.2 - **Rust changes are analyzed.** A change to `.rs` files
+  was listed under `not analyzed` because repoindex had no Rust extractor.
+  repoindex v0.1.8 now supplies symbols, so API, removed and behavior sections
+  cover Rust. 1 new test (71 total) (known-issue
+  xread-symbol-and-codediff-skip-rust).
 - 2026-10-09: v0.6.1 — **a form feed misplaced changes.** Sources were
   split with `str.splitlines()`, which also breaks on `\f` and U+2028,
   while ast numbers lines by newlines only; an edit inside `f()` below a
