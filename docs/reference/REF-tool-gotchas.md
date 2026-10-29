@@ -21,6 +21,7 @@ it in advance.
 | `structo` | Streams everything (memory O(schema+samples)). `-` (or piped input with no FILE) reads stdin; `--format` skips detection. `--select`/`--raw` **refuse rather than truncate** when over an explicit budget — they feed `awk`/`sort`, not context. A leading `[N]` in `--path` picks JSONL record N. |
 | `repoindex` | `extract()` is pure and filesystem-free (`codediff` reuses it on git blobs). Every ref is tagged `resolved` or `heuristic`, never dropped. `update` is incremental. |
 | `codediff` | There is no `--llm` flag — `--json` **is** the narrator payload. Risk is a flat list of explainable flags, never a grade (decision 0002). Markdown gets a structural pass (headings/fenced code, paired by heading path), not a symbol one (ADR-009); Rust is symbols only (no refs/imports); what is still unanalyzed is reported as a share of the change, so read that line before trusting the summary as complete. Same `$HOME` git ceiling as `gitbrief` (`CODEDIFF_NO_CEILING=1`). Exit 0 ok, 2 usage/git error. |
+| `mcp` | Tools run in the **server's** working directory (whichever directory the client launched it from) unless a call passes `cwd`. Text is verbatim, so on Windows it keeps the CLI's `\r\n`. Child stdin is closed, so `structo` needs a `file` (there is no stdin mode). A CLI's nonzero exit is a result with `isError: true` (its stdout then stderr); only a malformed call (unknown tool or argument, missing required) is a JSON-RPC -32602. |
 
 ## Test-suite quirks
 
@@ -33,6 +34,8 @@ tools test the same way from `archive/rq/` and `archive/testmap/`.
 | `sgrep` | Real-`rg` tests skip when `rg` is absent. |
 | `gitbrief`, `codediff` | Build temp repos; need `git` on PATH (`codediff` also needs the sibling `repoindex` importable). |
 | `structo` | `-m "not slow"` skips the memory test. |
+| `mcp` | Tests from `mcp/`, not `tools/`. Parity tests run the real CLIs and the server against this repo's own files and git history. |
+| `repomap`, `structo` | Small-budget tests fail when run from a deep checkout (e.g. `.claude/worktrees/…`); see `docs/known-issues/budget-tests-fail-under-long-checkout-paths.md`. |
 
 ## Default token budgets
 

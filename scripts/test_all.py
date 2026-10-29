@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run every live tool's test suite and state the result in one screen.
 
-    python scripts/test_all.py              the nine tools, in parallel
+    python scripts/test_all.py              the nine tools + mcp/, in parallel
     python scripts/test_all.py --archived   also archive/rq, archive/testmap
     python scripts/test_all.py xread sgrep  just these
 
@@ -21,12 +21,14 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLS = ("tokq", "runlite", "xread", "sgrep", "repomap", "gitbrief",
-         "structo", "repoindex", "codediff")
+         "structo", "repoindex", "codediff", "mcp")
 ARCHIVED = ("rq", "testmap")
 _COUNT = re.compile(r"(\d+) (passed|failed|errors?|skipped|xfailed|xpassed)")
 
 
 def _suite_dir(name):
+    if name == "mcp":  # the adapter spans tools, so it lives at the root
+        return os.path.join(ROOT, "mcp")
     for base in ("tools", "archive"):
         path = os.path.join(ROOT, base, name)
         if os.path.isdir(path):
@@ -65,7 +67,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="test_all", description="run every tool's pytest suite")
     parser.add_argument("tools", nargs="*", metavar="TOOL",
-                        help="subset to run (default: the nine live tools)")
+                        help="subset to run (default: the nine live tools + mcp)")
     parser.add_argument("--archived", action="store_true",
                         help="also run archive/rq and archive/testmap")
     parser.add_argument("--serial", action="store_true",

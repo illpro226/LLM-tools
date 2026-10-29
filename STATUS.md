@@ -1,6 +1,6 @@
 # STATUS — LLM-tools
 
-Last updated: 2026-10-21
+Last updated: 2026-10-29
 
 Written to be read by an agent starting cold. Keep it under a screen. Each
 tool's own `tools/<name>/STATUS.md` is the authority on that tool — this file is
@@ -22,8 +22,14 @@ the suite.
 - As of this adoption the repo carries the CFS contract: `AGENTS.md` is the
   contract at 80 lines, `CLAUDE.md` is one line, all six doc kinds exist, and
   both gates run.
+- **The MCP adapter shipped** (`docs/decisions/0004`, 2026-10-29):
+  `mcp/server.py` serves the core four as thin passthroughs, with schemas
+  measured at 674 tokens. It is not registered anywhere yet, and whether it
+  changes adoption is unmeasured (`mcp/STATUS.md`).
 - `python scripts/test_all.py` runs every suite in parallel and states the
-  result in one screen: all nine pass, 565 tests, 2026-10-21.
+  result in one screen: nine tools plus `mcp/`, 587 tests, 2026-10-29 (two
+  suites fail only when run from a worktree; see
+  `docs/known-issues/budget-tests-fail-under-long-checkout-paths.md`).
 - The 2026-10-08 review's 24 known issues and 9 older ones are fixed and
   archived (2026-10-09), each pinned by a test that fails on the previous
   version. Among them: codediff filed a URL swap as a comment-only edit;
@@ -60,9 +66,6 @@ the suite.
   `AGENTS.md` had a routing table. It did not have the gates, and the 98-line
   `CLAUDE.md` was still being loaded. Fixed upstream in CFS-SPEC DEC-0011; the
   half-adoption is what this commit closes.
-- **`docs/decisions/0004`** accepts an MCP stdio adapter for
-  `xread`/`sgrep`/`structo`/`gitbrief`. It is planned in `mcp/` and **not
-  built**.
 - `START.md` is historical. It describes what each tool was originally for, not
   what it does now, and carries its own banner saying so. Nobody has decided
   whether it should be archived.
@@ -77,8 +80,8 @@ the suite.
   100 of 101 grep denials are chained calls the rewrite cannot touch.
   Non-recursive grep `-c`/`-l`/`-L` and `-q` are now allowed (18 of the 101).
   Next candidate: chained `grep -n` on short named files, undecided.
-- Decide whether the MCP adapter (`0004`) is still wanted, or supersede it. It
-  has been accepted-and-unbuilt long enough that the acceptance is stale.
+- Register the MCP adapter in an agent (Codex first, since it has no hooks)
+  and record whether the core four get reached for more often.
 - Retire `doc/` and `START.md`, or write down why they stay.
 - Review follow-ups (suggestions, not decided):
   - One shared copy of duplicated code, or a test that fails when copies
