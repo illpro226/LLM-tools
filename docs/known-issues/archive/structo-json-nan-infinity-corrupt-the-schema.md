@@ -34,3 +34,5 @@ off by one from there on.
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 xread/structo audit.
+
+Resolved: validating streaming JSON tokenizer (decoded escapes, uncapped keys, NaN/Infinity as floats, one-line exit-2 errors with line/col), structo v0.8.0.

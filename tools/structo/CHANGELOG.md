@@ -1,5 +1,16 @@
 # structo Changelog
 
+- 2026-10-29: v0.8.0 — the JSON tokenizer validates. Malformed JSON
+  (unbalanced or wrong closers, truncation, bare words, missing `:`/`,`,
+  trailing commas, bad literals/escapes, a second top-level value) exits 2
+  with `structo: FILE: invalid JSON at line L, col C (...)` instead of a
+  traceback or a confident fake schema; an empty `.json` is refused like the
+  sniffer's empty file. `NaN`/`Infinity`/`-Infinity` are floats (they used
+  to shift every later key). Escapes are decoded in schema mode and string
+  examples are JSON-quoted (`"a\nb"` stays one line); keys are never cut at
+  64 chars, so long keys no longer merge. 19 new tests (107 total; 1
+  pre-existing path-length-dependent CSV budget test fails in deep
+  worktrees).
 - 2026-10-09: v0.7.1 — a bool seen both ways prints no example.
   v0.7.0 gave bools examples so a `--path` leaf shows its value, but a
   flag across many records printed `e.g. true, false`, which says only
