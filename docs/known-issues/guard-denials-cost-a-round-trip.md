@@ -9,8 +9,11 @@ running to its end — is now allowed. A raw grep/rg, `git log` or
 live on Claude Code 2.1.295), with a `[guard: ran `...` instead of ...]`
 line echoed first. Anything without an exact mapping keeps its deny, and
 so do inline JSON parsing and ranges over 60 lines, as recommended below.
-Stays open until `scripts/token_audit.py`, re-run over sessions after
-2026-10-09, shows how many of the 612 re-issues actually went away.
+**NARROWED 2026-10-28, still open.** The re-measure (below) found the
+re-issue *rate* unchanged: the short-file allowance worked, the rewrite
+almost never fires. A third allowance shipped the same day — grep `-c`,
+`-l`, `-L` without recursion, and `-q`, are allowed even chained. Stays open
+for the categories listed under "Re-measured".
 
 What the rewrite does not cover, by design:
 
@@ -55,6 +58,67 @@ Each one forced a re-issue, which meant 612 extra API calls that re-read the who
 | 9 | Grep content mode across a directory |
 | 9 | raw `git diff` |
 | 8 + 8 | unbounded `Get-Content`, `Select-String` over files |
+
+## Re-measured 2026-10-28
+
+`python scripts/token_audit.py --since 2026-10-10` (126 sessions,
+2026-10-10..28) against the sessions before it still on disk (122 sessions;
+the full-history run minus the post run):
+
+| | before 10-10 | 10-10..28 |
+|---|---|---|
+| API calls | 15,151 | 7,218 |
+| guard denials | 594 | 314 |
+| extra round trips (re-issues) | 585 | 307 |
+| re-issues per 1k API calls | 38.6 | 42.5 |
+| re-issue share of session cost | 2.5% | 2.6% |
+
+Sessions got shorter (57 calls vs 124), so denials per *session* halved, but
+per API call nothing went away. By rule, per 1k API calls:
+
+| Rule | before | after | post count |
+|---|---|---|---|
+| raw grep/rg over files | 10.5 | 14.0 | 101 |
+| range over 60 lines | 5.9 | 13.9 | 100 |
+| `cat FILE` | 5.0 | 3.5 | 25 |
+| inline JSON parsing | 4.5 | 2.2 | 16 |
+| `sgrep --plain` read directly (rule new 10-09) | 0.1 | 2.1 | 15 |
+| whole-file range, file over 60 lines | — | 1.7 | 12 |
+| raw `git log` | 1.8 | 1.7 | 12 |
+| raw `git diff` | 0.6 | 0.8 | 6 |
+| whole-file range, short file | 7.6 | 0 | 0 |
+
+- The short-file allowance did its job: the 115 short whole-file denials are
+  gone and `cat` fell by a third.
+- The rewrite barely fired: 6 `"rewritten": true` rows in
+  `.savings/events.jsonl` (5 sgrep, 1 gitbrief), 3 of them the 2026-10-09
+  live test. **100 of the 101 grep denials are compound calls** — the
+  search is chained after `cd`-plus-something, `ls`, `sed -n`, a build —
+  and a rewrite only runs on a lone command, by design (`allow` would skip
+  the prompt for everything chained with it).
+- Over-60-line ranges more than doubled per call. That deny is intended
+  (it is the dump the hook exists for), but it is now the largest bucket
+  alongside grep.
+
+**Shipped 2026-10-28:** grep/egrep/fgrep with `-c`, `-l`, `-L` and no
+recursion (`-r`, `-R`, `-d`, `-D`, `--*recursive*`), or with `-q`, is
+allowed anywhere in a call: it prints at most one line per file it names.
+rg keeps the deny (it recurses by default), as does any call with `$` or a
+backtick. Replaying all 294 post-10-10 shell denials through the old and new
+hook flips 18 of the 101 grep denials to allow and nothing else; 15 new cases in
+`scripts/test-guard-hook.py` (171 total, 0 failures, differential clean
+apart from the 6 intended flips).
+
+Still open, by size:
+
+- **grep printing matching lines, chained** (~83): mostly `grep -n PAT FILE`
+  on one named source file next to `sed -n` reads. No exact rewrite exists
+  for a chained call; candidates are allowing it when every named file is
+  short (as `cat` is), or splitting the chain — neither decided.
+- **ranges over 60 lines** (100): intended. If it keeps growing, the deny
+  message, not the limit, is the thing to look at.
+- **`cat`** (25), **inline JSON** (16), **`sgrep --plain`** (15),
+  **`git log`/`git diff`** (18): small, each a deny that should stay.
 
 ## Why
 
