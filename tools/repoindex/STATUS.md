@@ -1,6 +1,6 @@
 # repoindex Status
 
-Implemented (v0.1.8) and passing tests.
+Implemented (v0.1.11) and passing tests.
 
 - `repoindex/` — importable package: `extract.py` (pure, filesystem-free
   `extract(path, source, lang=None) -> ExtractedFile`, ADR-006), `resolve.py`
@@ -21,7 +21,8 @@ Implemented (v0.1.8) and passing tests.
   seeded here; testmap writes `source=coverage` rows into the same table,
   and `update` preserves them when rebuilding derived rows), plus an
   internal `go_iface_methods` table so Go interfaces survive incremental
-  updates without full re-parses.
+  updates without full re-parses, and `parse_errors` (file, error) for
+  files indexed with no symbols because they could not be parsed.
 - Resolution: imports + same-file/same-package name matching, with a
   repo-wide basename fallback for Python cross-directory imports that don't
   resolve directory-relatively. Unresolved/dynamic/ambiguous refs are kept
@@ -38,7 +39,7 @@ Implemented (v0.1.8) and passing tests.
   `utf-8-sig`. The JS/TS scanner carries a multi-line template literal
   across lines, and lines split on newlines only (a form feed does not
   shift line numbers).
-- Tests: `tests/test_repoindex.py` (65 tests) against a shared fixture repo
+- Tests: `tests/test_repoindex.py` (84 tests) against a shared fixture repo
   (`tests/fixtures/repo/`) covering every relationship kind — a call cycle,
   an import cycle (`py/cyc_a.py` <-> `py/cyc_b.py`, added for `rq findcycles`),
   a dynamic/getattr call, an ambiguous bare name, reads/writes, a resolvable

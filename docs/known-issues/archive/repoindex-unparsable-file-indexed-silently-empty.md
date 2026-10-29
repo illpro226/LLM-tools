@@ -40,3 +40,5 @@ Expected: record a parse failure (a `files.parse_error` column, or a
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 audit.
+
+Resolved: parse failures go to a new parse_errors table and build/update/status report the count, repoindex v0.1.11

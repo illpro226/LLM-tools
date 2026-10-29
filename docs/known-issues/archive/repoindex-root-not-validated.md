@@ -38,3 +38,5 @@ every missing parent, and nothing checks `--root` first.
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 audit.
+
+Resolved: --root must be an existing directory, else a one-line error with exit 2 and nothing created, repoindex v0.1.10

@@ -43,3 +43,5 @@ not catch `sqlite3.DatabaseError`.
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 audit.
+
+Resolved: status/sql give a one-line "run repoindex build" error and update rebuilds, repoindex v0.1.9

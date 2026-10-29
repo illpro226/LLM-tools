@@ -760,3 +760,222 @@ def test_rust_symbols_have_spans_and_qualified_methods():
         "a.rs::Doc.new": ("method", 6, 9, True),
         "a.rs::helper": ("func", 12, 12, False),
     }
+
+
+# ------------------------------------------------- index file robustness
+
+def _n_files(repo):
+    """Closes its connection: on Windows an open handle blocks os.replace."""
+    conn = _connect(repo)
+    try:
+        return _rows(conn, "SELECT COUNT(*) FROM files")[0][0]
+    finally:
+        conn.close()
+
+
+def _write_bad_index(repo, kind):
+    db = repo / ".repoindex" / "index.db"
+    if kind == "garbage":
+        db.write_text("not a database\n")
+    elif kind == "empty":
+        db.write_bytes(b"")
+    elif kind == "truncated":
+        db.write_bytes(db.read_bytes()[:4096])
+    return db
+
+
+@pytest.mark.parametrize("kind", ["garbage", "empty", "truncated"])
+def test_status_on_corrupt_index_is_one_line_error(repo, capsys, kind):
+    cli.build(str(repo))
+    _write_bad_index(repo, kind)
+    capsys.readouterr()
+    rc = cli.status(str(repo))
+    err = capsys.readouterr().err.strip()
+    assert rc == 2
+    assert len(err.splitlines()) == 1
+    assert "index.db" in err and "repoindex build" in err
+
+
+@pytest.mark.parametrize("kind", ["garbage", "empty", "truncated"])
+def test_update_on_corrupt_index_rebuilds(repo, capsys, kind):
+    cli.build(str(repo))
+    n = _n_files(repo)
+    _write_bad_index(repo, kind)
+    assert cli.update(str(repo)) == 0
+    assert _n_files(repo) == n
+
+
+def test_index_db_as_directory_is_one_line_error(repo, capsys):
+    (repo / ".repoindex" / "index.db").mkdir(parents=True)
+    for fn in (cli.build, cli.update, cli.status):
+        capsys.readouterr()
+        assert fn(str(repo)) == 2
+        err = capsys.readouterr().err.strip()
+        assert len(err.splitlines()) == 1 and "index.db" in err
+    assert cli.sql(str(repo), "select 1") == 2
+
+
+def test_build_never_exposes_an_empty_index(repo, monkeypatch):
+    """Mid-build, the old index must still be the one at index.db."""
+    cli.build(str(repo))
+    n = _n_files(repo)
+    seen = []
+    real = cli._run_repo_wide
+
+    def spy(conn, all_files, root):
+        seen.append(_n_files(repo))
+        return real(conn, all_files, root)
+
+    monkeypatch.setattr(cli, "_run_repo_wide", spy)
+    cli.build(str(repo))
+    assert seen == [n]
+    assert [p.name for p in (repo / ".repoindex").iterdir()] == ["index.db"]
+
+
+def test_interrupted_build_keeps_old_index_and_no_temp(repo, monkeypatch):
+    cli.build(str(repo))
+    n = _n_files(repo)
+
+    def boom(*a):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "_run_repo_wide", boom)
+    with pytest.raises(KeyboardInterrupt):
+        cli.build(str(repo))
+    assert _n_files(repo) == n
+    assert [p.name for p in (repo / ".repoindex").iterdir()] == ["index.db"]
+
+
+def test_concurrent_builds_all_succeed(repo):
+    import subprocess
+    import sys
+    entry = os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "repoindex.py")
+    procs = [subprocess.Popen([sys.executable, entry, "--root", str(repo),
+                               "build"], stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True)
+             for _ in range(3)]
+    results = [(p.wait(), p.stderr.read()) for p in procs]
+    for p in procs:
+        p.stdout.close()
+        p.stderr.close()
+    assert all(rc == 0 for rc, _ in results), results
+    assert not any("Traceback" in err for _, err in results)
+    assert _n_files(repo) > 0
+
+
+# ------------------------------------------------------------ root resolution
+
+def test_missing_root_is_an_error_and_creates_nothing(tmp_path, capsys):
+    target = tmp_path / "nope" / "deeper"
+    assert cli.main(["--root", str(target), "build"]) == 2
+    err = capsys.readouterr().err.strip()
+    assert err == f"repoindex: --root {target}: not a directory"
+    assert not (tmp_path / "nope").exists()
+
+
+def test_file_root_is_an_error(tmp_path, capsys):
+    f = tmp_path / "f.txt"
+    f.write_text("x\n")
+    assert cli.main(["--root", str(f), "build"]) == 2
+    assert "not a directory" in capsys.readouterr().err
+
+
+def _git_init(path):
+    import subprocess
+    subprocess.run(["git", "init", "-q", str(path)], check=True)
+
+
+def test_subdir_run_uses_the_repo_root(tmp_path, monkeypatch, capsys):
+    _git_init(tmp_path)
+    (tmp_path / "a.py").write_text("def a():\n    pass\n")
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "s.py").write_text("def s():\n    pass\n")
+    monkeypatch.chdir(sub)
+    assert cli.main(["build"]) == 0
+    assert (tmp_path / ".repoindex" / "index.db").exists()
+    assert not (sub / ".repoindex").exists()
+    assert not (sub / ".gitignore").exists()
+    assert cli.main(["status"]) == 0
+    assert "fresh" in capsys.readouterr().out
+    conn = _connect(tmp_path)
+    assert sorted(r[0] for r in _rows(conn, "SELECT path FROM files")) == \
+        ["a.py", "sub/s.py"]
+    conn.close()
+
+
+def test_outside_any_repo_refuses_without_root(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    d = tmp_path / "plain"
+    d.mkdir()
+    (d / "x.py").write_text("x = 1\n")
+    monkeypatch.chdir(d)
+    assert cli.main(["update"]) == 2
+    assert "--root" in capsys.readouterr().err
+    assert not (d / ".repoindex").exists() and not (d / ".gitignore").exists()
+
+
+def test_non_git_tree_finds_nearest_existing_index(tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    top = tmp_path / "plain"
+    (top / "sub").mkdir(parents=True)
+    (top / "a.py").write_text("def a():\n    pass\n")
+    cli.build(str(top))
+    monkeypatch.chdir(top / "sub")
+    assert cli.main(["status"]) == 0
+    assert not (top / "sub" / ".repoindex").exists()
+
+
+# ---------------------------------------------------------- parse failures
+
+def _unparsable_repo(tmp_path):
+    (tmp_path / "broken.py").write_text("def ok(:\n  pass\n")
+    (tmp_path / "deep.py").write_text(
+        "x = " + "(" * 5000 + "1" + ")" * 5000 + "\n")
+    (tmp_path / "ok.py").write_text("def f():\n    return 1\n")
+    return tmp_path
+
+
+def test_extract_records_parse_error():
+    ef = extract.extract("b.py", "def ok(:\n  pass\n")
+    assert ef.symbols == [] and ef.parse_error.startswith("SyntaxError: line 1")
+    assert extract.extract("g.py", "def g():\n    pass\n").parse_error is None
+
+
+def test_unparsable_files_are_recorded_and_reported(tmp_path, capsys):
+    repo = _unparsable_repo(tmp_path)
+    cli.build(str(repo))
+    assert "2 file(s) could not be parsed" in capsys.readouterr().out
+    conn = _connect(repo)
+    assert sorted(r[0] for r in _rows(conn, "SELECT file FROM parse_errors")) \
+        == ["broken.py", "deep.py"]
+    conn.close()
+    cli.status(str(repo))
+    assert "2 file(s) could not be parsed" in capsys.readouterr().out
+
+
+def test_update_clears_parse_error_once_file_is_fixed(tmp_path, capsys):
+    repo = _unparsable_repo(tmp_path)
+    cli.build(str(repo))
+    broken = repo / "broken.py"
+    broken.write_text("def ok():\n    pass\n")
+    _touch(broken)
+    capsys.readouterr()
+    cli.update(str(repo))
+    assert "1 file(s) could not be parsed" in capsys.readouterr().out
+    conn = _connect(repo)
+    assert _rows(conn, "SELECT file FROM parse_errors") == [("deep.py",)]
+    assert ("broken.py::ok",) in _rows(conn, "SELECT qualname FROM symbols")
+    conn.close()
+
+
+def test_status_on_index_without_parse_errors_table(repo, capsys):
+    cli.build(str(repo))
+    conn = _connect(repo)
+    conn.execute("DROP TABLE parse_errors")
+    conn.commit()
+    conn.close()
+    capsys.readouterr()
+    assert cli.status(str(repo)) == 0
+    assert "predates parse-error tracking" in capsys.readouterr().out
