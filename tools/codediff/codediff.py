@@ -45,7 +45,7 @@ try:
 except ImportError:  # pragma: no cover - Python < 3.11
     tomllib = None
 
-__version__ = "0.6.8"
+__version__ = "0.6.9"
 
 # ADR-007: the token cap is on by default. A pre-commit summary is read
 # while the context already holds the work that produced the diff, so it
@@ -289,10 +289,58 @@ def changed_files(before_rev, after_rev):
     return entries
 
 
-def _content(rev, path, root):
+def _blob_spec(rev, path):
+    return ":%s" % path if rev == ":0" else "%s:%s" % (rev, path)
+
+
+def _read_blobs(specs):
+    """{spec: text} for every `rev:path` through one `git cat-file --batch`.
+
+    One `git show` per file side was 3000 process spawns on a 1500-file
+    diff, and on Windows each costs tens of milliseconds: ~3.5 minutes of
+    apparent hang before the first byte of output. A spec cat-file cannot
+    take on one line (a path holding a newline) is left for `_content` to
+    read on its own; a missing one is ''."""
+    specs = [s for s in dict.fromkeys(specs) if "\n" not in s and
+             "\r" not in s]
+    if not specs:
+        return {}
+    argv = ["git", "--no-optional-locks", "cat-file", "--batch"]
+    try:
+        proc = subprocess.run(argv, input="\n".join(specs).encode("utf-8")
+                              + b"\n", capture_output=True, env=_git_env())
+    except FileNotFoundError:
+        raise CodediffError("git binary not found on PATH")
+    if proc.returncode != 0:
+        msg = proc.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise CodediffError("git cat-file: %s" % (msg[0] if msg else
+                                                  "exit %d" % proc.returncode))
+    out, pos, blobs = proc.stdout, 0, {}
+    for spec in specs:
+        eol = out.index(b"\n", pos)
+        header = out[pos:eol].split()
+        pos = eol + 1
+        if len(header) != 3 or header[1] in (b"missing", b"ambiguous"):
+            blobs[spec] = ""
+            continue
+        size = int(header[2])
+        data = out[pos:pos + size]
+        pos += size + 1  # the content is followed by one LF
+        text = data.decode("utf-8", "replace") if header[1] == b"blob" \
+            else ""
+        # what text-mode `git show` gave: universal newlines
+        blobs[spec] = text.replace("\r\n", "\n").replace("\r", "\n")
+    return blobs
+
+
+def _content(rev, path, root, blobs=None):
     """File content at rev; None = working tree, ':0' = index. Empty
     string when the path does not exist on that side. Git paths are
-    root-relative, so worktree reads must resolve against root, not cwd."""
+    root-relative, so worktree reads must resolve against root, not cwd.
+    `blobs` is a `_read_blobs` result to take the content from."""
+    if blobs and rev is not None and _blob_spec(rev, path) in blobs:
+        out = blobs[_blob_spec(rev, path)]
+        return out[1:] if out.startswith("﻿") else out
     if rev is None:
         try:
             with open(os.path.join(root, path.replace("/", os.sep)),
@@ -300,8 +348,7 @@ def _content(rev, path, root):
                 return fh.read()
         except OSError:
             return ""
-    spec = ":%s" % path if rev == ":0" else "%s:%s" % (rev, path)
-    out = _git("show", spec, ok_codes=(0, 128))
+    out = _git("show", _blob_spec(rev, path), ok_codes=(0, 128))
     # A byte-order mark is U+FEFF to ast.parse: both sides failed to parse,
     # every symbol vanished, and a real change summarized as nothing.
     return out[1:] if out.startswith("﻿") else out
@@ -1553,12 +1600,20 @@ def main(argv=None):
         # Untracked files never appear in numstat, so their lines would be
         # missing from both halves of the share and quietly flatter it.
         sizes = {}
+        specs = []
+        for entry in entries:
+            if entry["status"] != "A":
+                specs.append(_blob_spec(before_rev,
+                                        entry["old"] or entry["path"]))
+            if entry["status"] != "D" and after_rev is not None:
+                specs.append(_blob_spec(after_rev, entry["path"]))
+        blobs = _read_blobs(specs)
         for entry in entries:
             before_path = entry["old"] or entry["path"]
             before_src = ("" if entry["status"] == "A"
-                          else _content(before_rev, before_path, root))
+                          else _content(before_rev, before_path, root, blobs))
             after_src = ("" if entry["status"] == "D"
-                         else _content(after_rev, entry["path"], root))
+                         else _content(after_rev, entry["path"], root, blobs))
             sizes[entry["path"]] = (len(_split_lines(after_src))
                                     or len(_split_lines(before_src)))
             lang = detect_language(entry["path"]) or \

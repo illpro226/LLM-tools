@@ -1,5 +1,11 @@
 # codediff Changelog
 
+- 2026-10-29: v0.6.9 - **Blob reads are batched.** Contents were read with one
+  `git show` per file side: 3000 process spawns on a 1500-file range, ~232 s
+  on Windows with nothing printed, and a budget did not help. All blobs now
+  come from one `git cat-file --batch`; the same range takes ~10.4 s
+  (`gitbrief pr`: ~6.1 s) with byte-identical output. 2 new tests (96 total)
+  (known-issue codediff-one-git-show-per-file-side-is-slow).
 - 2026-10-29: v0.6.8 - **Decorators and nested-class methods are attributed.**
   repoindex starts a span at the `def`, so an added `@functools.lru_cache`
   sat outside every symbol and read as `module-level code changed`; it now

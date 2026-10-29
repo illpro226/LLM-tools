@@ -20,8 +20,9 @@ render | --json | --llm(narrative over compact delta)
 
 ## Components
 
-- **Diff source** — `git diff --name-status` for the file set; `git show` /
-  worktree reads for before/after contents. Ranges, refs, and `--staged` map to
+- **Diff source** — `git diff --name-status` for the file set; one
+  `git cat-file --batch` (all blobs, both sides) / worktree reads for
+  before/after contents. Ranges, refs, and `--staged` map to
   the same interface.
 - **Extraction** — imports `repoindex.extract` as a library; the same
   tree-sitter machinery parses the "before" blob (from git) and "after" file.

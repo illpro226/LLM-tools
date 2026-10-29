@@ -950,3 +950,42 @@ def test_nested_method_added_is_listed(tmp_path):
     assert [e["text"] for e in doc["api"]] == [
         "+ Outer.Inner.n() (method)"]
     assert doc["behavior"] == []
+
+
+def test_blob_reads_are_batched_not_one_spawn_per_file(tmp_path,
+                                                       monkeypatch, capsys):
+    """One `git show` per file side was 3000 spawns on a 1500-file diff
+    (~3.5 minutes on Windows). The git process count must not grow with
+    the number of files."""
+    files = {"p%02d/m.py" % i: "def f(x):\n    return x + %d\n" % i
+             for i in range(40)}
+    files["sp ace ü.py"] = "def g():\r\n    return 1\r\n"
+    work = _tiny_repo(tmp_path, files)
+    _commit(work, {rel: text.replace("return", "return -")
+                   for rel, text in files.items()})
+    calls = []
+    real = subprocess.run
+
+    def spy(argv, *a, **kw):
+        calls.append(argv)
+        return real(argv, *a, **kw)
+
+    monkeypatch.setattr(codediff.subprocess, "run", spy)
+    monkeypatch.chdir(work)
+    assert codediff.main(["--no-update", "--json", "HEAD~1..HEAD"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    git_calls = [c for c in calls if c and c[0] == "git"]
+    assert not any("show" in c for c in git_calls)
+    assert len(git_calls) <= 8, git_calls
+    texts = {e["path"]: e["text"] for e in doc["behavior"]}
+    assert len(texts) == 41
+    assert texts["sp ace ü.py"] == "~ g()  body changed"
+
+
+def test_read_blobs_marks_missing_specs_empty(tmp_path, monkeypatch):
+    work = _tiny_repo(tmp_path, {"a.py": "x = 1\n"})
+    monkeypatch.chdir(work)
+    blobs = codediff._read_blobs(["HEAD:a.py", "HEAD:nope.py", ":a.py",
+                                  "HEAD:a.py"])
+    assert blobs == {"HEAD:a.py": "x = 1\n", "HEAD:nope.py": "",
+                     ":a.py": "x = 1\n"}
