@@ -1,8 +1,8 @@
 # ISS — mcp: gitbrief `args` are parsed as flags, so a path starting with `-` is unreachable
 
-Status: open
+Status: resolved
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 Severity: bug (mcp v0.1.1)
 
 ## What broke
@@ -40,3 +40,5 @@ view is given.
 server.py:117–118 skip the `--` that the other tools get at :127.
 
 ## What changed
+
+Resolved: gitbrief args follow `--` when a view is given, mcp v0.1.2.

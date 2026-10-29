@@ -18,7 +18,7 @@ import os
 import subprocess
 import sys
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
@@ -77,7 +77,7 @@ _FLAGS = {
               "query": "--query", "top": "--top", "headings": "--headings",
               "max_tokens": "--max-tokens"},
     "sgrep": {"ignore_case": "-i", "fixed_strings": "-F", "word": "-w",
-              "type": "-t", "glob": "-g", "context": "-C",
+              "type": "--type", "glob": "--glob", "context": "--context",
               "files_only": "--files-only", "counts_only": "--counts-only",
               "no_collapse": "--no-collapse", "max_tokens": "--max-tokens"},
     "structo": {"format": "--format", "path": "--path", "raw": "--raw",
@@ -88,6 +88,12 @@ _FLAGS = {
 }
 _POSITIONAL = {"xread": ("files",), "sgrep": ("pattern", "paths"),
                "structo": ("file",), "gitbrief": ()}
+
+
+def _opt(flag, value):
+    # one argv item, so a value that starts with `-` cannot read as a flag:
+    # `--query=-x` for long options, `-n5` for short ones
+    return "%s=%s" % (flag, value) if flag.startswith("--") else flag + str(value)
 
 
 def _flags(name, args):
@@ -101,10 +107,9 @@ def _flags(name, args):
         elif value is False or value is None:
             continue
         elif isinstance(value, list):
-            for item in value:
-                out += [flag, str(item)]
+            out += [_opt(flag, item) for item in value]
         else:
-            out += [flag, str(value)]
+            out.append(_opt(flag, value))
     return out
 
 
@@ -115,7 +120,9 @@ def build_argv(name, args):
         argv.append(args["view"])
     argv += _flags(name, args)
     if name == "gitbrief":
-        return argv + [str(a) for a in args.get("args", [])]
+        rest = [str(a) for a in args.get("args") or []]
+        # as below: `--` keeps a path like `-x.md` from reading as a flag
+        return argv + (["--"] + rest if rest and args.get("view") else rest)
     positional = []
     for key in _POSITIONAL[name]:
         value = args.get(key)
@@ -127,16 +134,47 @@ def build_argv(name, args):
     return argv + ["--"] + positional
 
 
+CALL_TIMEOUT = 60  # seconds; see mcp/DECISIONS.md
+
+
+def _text(data):
+    return (data or b"").decode("utf-8", "replace")
+
+
 def run_tool(name, args):
     script = os.path.join(ROOT, "tools", name, name + ".py")
-    proc = subprocess.run(
+    proc = subprocess.Popen(
         [sys.executable, script] + build_argv(name, args),
         cwd=args.get("cwd") or None, stdin=subprocess.DEVNULL,
-        capture_output=True)
-    out = proc.stdout.decode("utf-8", "replace")
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        out, err = proc.communicate(timeout=CALL_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        try:
+            out, err = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:  # a grandchild (rg, git) holds a pipe
+            out, err = b"", b""
+        return (_text(out) + _text(err)
+                + "mcp: %s killed after %ss\n" % (name, CALL_TIMEOUT)), True
     if proc.returncode == 0:
-        return out, False
-    return out + proc.stderr.decode("utf-8", "replace"), True
+        return _text(out), False
+    return _text(out) + _text(err), True
+
+
+_TYPES = {"string": str, "integer": int, "boolean": bool, "array": list}
+
+
+def _type_problem(key, spec, value):
+    want = _TYPES[spec["type"]]
+    # bool is an int subclass: `1` is not a boolean, `true` is not an integer
+    if not isinstance(value, want) or (want is int and isinstance(value, bool)):
+        return "%s must be %s" % (key, spec["type"])
+    if spec["type"] == "array" and not all(isinstance(v, str) for v in value):
+        return "%s must be an array of strings" % key
+    if "enum" in spec and value not in spec["enum"]:
+        return "%s must be one of: %s" % (key, ", ".join(spec["enum"]))
+    return None
 
 
 def _check_args(name, args):
@@ -150,6 +188,12 @@ def _check_args(name, args):
     missing = [k for k in schema.get("required", ()) if k not in args]
     if missing:
         return "missing required argument(s): %s" % ", ".join(missing)
+    for key in sorted(args):
+        if args[key] is None:
+            continue  # omitted, as build_argv treats it
+        problem = _type_problem(key, schema["properties"][key], args[key])
+        if problem:
+            return problem
     return None
 
 
@@ -171,15 +215,15 @@ def _initialize(params):
 
 def _call(params):
     name = params.get("name")
-    if name not in _SCHEMAS:
-        raise RpcError(-32602, "unknown tool: %s" % name)
-    args = params.get("arguments") or {}
-    problem = _check_args(name, args)
+    if not isinstance(name, str) or name not in _SCHEMAS:
+        raise RpcError(-32602, "unknown tool: %s" % (name,))
+    args = params.get("arguments")
+    problem = _check_args(name, {} if args is None else args)
     if problem:
         raise RpcError(-32602, problem)
     try:
-        text, is_error = run_tool(name, args)
-    except OSError as exc:  # e.g. a cwd that does not exist
+        text, is_error = run_tool(name, args or {})
+    except (OSError, ValueError) as exc:  # a missing cwd; a NUL in argv/cwd
         text, is_error = str(exc), True
     return {"content": [{"type": "text", "text": text}], "isError": is_error}
 
@@ -213,11 +257,17 @@ def handle(message):
     if method is None:
         return _error(message["id"], -32601,
                       "method not found: %s" % message["method"])
-    params = message.get("params") or {}
+    params = message.get("params")
+    if params is None:
+        params = {}
+    if not isinstance(params, dict):
+        return _error(message["id"], -32602, "params must be an object")
     try:
         result = method(params)
     except RpcError as exc:
         return _error(message["id"], exc.code, exc.message)
+    except Exception as exc:  # never let one message end the server
+        return _error(message["id"], -32603, "internal error: %r" % exc)
     return {"jsonrpc": "2.0", "id": message["id"], "result": result}
 
 
@@ -247,8 +297,11 @@ def main():
             continue
         reply = handle_line(line)
         if reply is not None:
-            out.write(json.dumps(reply, ensure_ascii=False).encode("utf-8")
-                      + b"\n")
+            try:
+                data = json.dumps(reply, ensure_ascii=False).encode("utf-8")
+            except UnicodeEncodeError:  # a lone surrogate echoed from input
+                data = json.dumps(reply).encode("ascii")
+            out.write(data + b"\n")
             out.flush()
     return 0
 

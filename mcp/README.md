@@ -65,7 +65,9 @@ JSON-RPC 2.0, one message per line. It handles `initialize`, `ping`,
 `tools/list` and `tools/call`, and accepts and ignores notifications. Protocol
 versions are `2025-06-18`, `2025-03-26` and `2024-11-05`. A supported request
 is echoed back, and anything else gets the newest. Unknown methods return
--32601. Unknown tools and bad arguments return -32602. Bad JSON returns -32700.
+-32601. Unknown tools and bad arguments (unknown keys, wrong types, non-object
+params) return -32602. A call still running after 60 s is killed and returns
+its partial output with isError (DECISIONS.md). Bad JSON returns -32700.
 Only protocol messages go to stdout.
 
 Try it by hand:

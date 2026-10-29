@@ -1,5 +1,15 @@
 # mcp Changelog
 
+- 2026-10-29: v0.1.2 - **One bad message no longer kills the server.**
+  Non-object `params`/`arguments`, a non-string tool name and a NUL byte now
+  get -32602 or isError, and any other exception in a handler -32603. Argument
+  types (and the gitbrief `view` enum) are checked against the schema, so
+  `1`/`"false"`/a bare string are -32602 and never a reshaped argv. Option
+  values go as one argv item (`--query=-x`, `-n5`), so values starting with
+  `-` reach the CLI. gitbrief `args` follow `--`. Each call is killed after
+  60 s with its partial output and isError (mcp/DECISIONS.md). Schemas
+  unchanged (674 tokens). 37 tests.
+
 - 2026-10-29: v0.1.1 - **gitbrief says `n`/`grep`/`author` are log-only.** They
   sat at the top level of the schema, so `{"n": 3}` with no view (or another
   view) looked valid but always failed with gitbrief's own usage error. The

@@ -1,6 +1,6 @@
 # mcp Status
 
-Implemented (v0.1.1) and passing tests: 22, 2026-10-29.
+Implemented (v0.1.2) and passing tests: 37, 2026-10-29.
 
 - `server.py` is a single-file, stdlib-only MCP stdio server for the core four
   (`docs/decisions/0004`). Each tool call shells out to
