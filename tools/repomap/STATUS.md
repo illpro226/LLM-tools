@@ -1,6 +1,6 @@
 # repomap Status
 
-Implemented (v0.6.1) and passing tests.
+Implemented (v0.6.2) and passing tests.
 
 - `repomap.py` — single-file, stdlib-only CLI covering the PRD surface:
   DIR named once in the header, every path below relative to it
@@ -24,7 +24,9 @@ Implemented (v0.6.1) and passing tests.
   Lines split on newlines only, so a form feed does not shift
   `path:line`. Each `.gitignore` is read as `utf-8-sig` with
   replacement, so a BOM or a latin-1 byte no longer drops a rule or
-  raises. `--focus ./x` is normalized.
+  raises. `--focus` is resolved against DIR: `./x`
+  is normalized, an absolute path is made relative (outside DIR is an
+  error), and the on-disk case is used.
 - Ranking is the built-in identifier-occurrence counter only (computed
   through document frequency: the same scores as the pairwise count, in
   linear time), weighted by path class for the order (src 1.0, tests
@@ -35,7 +37,7 @@ Implemented (v0.6.1) and passing tests.
   (ADR-005). The ranker function is the seam where it slots in.
 - `--max-tokens` defaults to 3000 rather than unbounded (docs/decisions/0005);
   `--max-tokens 0` restores unbounded output.
-- Tests: `tests/test_repomap.py` (40 tests) against the multi-language
+- Tests: `tests/test_repomap.py` (42 tests) against the multi-language
   fixture repo in `tests/fixtures/repo/` (Python, TS, Go, Rust, C, Lua
   fallback, vendored/generated/gitignored dirs).
 

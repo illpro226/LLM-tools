@@ -1,5 +1,11 @@
 # repomap Changelog
 
+- 2026-10-29: v0.6.2 — **`--focus` with an absolute path, or in another
+  case on Windows, matched nothing**: it passed the existence check, then
+  every file, the focused one included, collapsed to a count, exit 0. The
+  focus is now resolved against DIR — an absolute path made relative (one
+  outside DIR exits 2), each segment matched to its on-disk case. 2 new
+  tests (42 total).
 - 2026-10-29: v0.6.1 — **`repomap sub` ignored the repo root's
   `.gitignore`**: only DIR/.gitignore was read, so a subtree call mapped
   build output the repo ignores. Every `.gitignore` from DIR up to the

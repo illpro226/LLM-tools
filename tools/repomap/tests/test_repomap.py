@@ -539,3 +539,26 @@ def test_ancestor_rule_that_ignores_dir_itself_is_dropped(tmp_path, capsys):
               capsys)[1]
     assert "kept" in out
     assert "b.log" not in out               # the other rules still apply
+
+
+def test_focus_absolute_or_other_case_resolves_against_dir(tmp_path, capsys,
+                                                           monkeypatch):
+    # Both passed the existence check, then matched no file: the focused
+    # file was collapsed with everything else and the run exited 0.
+    root = _mini(tmp_path, {"src/app.py": "def app_main():\n    pass\n",
+                            "sub/h.py": "def helper():\n    pass\n"})
+    monkeypatch.chdir(root)
+    for focus in (os.path.join(root, "src"), "SRC"):
+        if focus == "SRC" and not os.path.exists("SRC"):
+            continue     # case-sensitive filesystem: a real miss
+        out = run([".", "--focus", focus, "--max-tokens", "0"], capsys)[1]
+        assert "src/app.py:1 def app_main()" in out, focus
+        assert "1 file outside --focus src collapsed" in out, focus
+
+
+def test_focus_outside_dir_is_an_error(tmp_path, capsys):
+    root = _mini(tmp_path, {"in/a.py": "def a():\n    pass\n",
+                            "out/b.py": "def b():\n    pass\n"})
+    code, _, err = run([os.path.join(root, "in"), "--focus",
+                        os.path.join(root, "out")], capsys)
+    assert code == 2 and "outside" in err

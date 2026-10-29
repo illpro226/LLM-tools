@@ -1,8 +1,8 @@
 # ISS — repomap --focus with an absolute path, or different case, passes the check and then matches nothing
 
-Status: open
+Status: resolved
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 Severity: bug
 
 ## What broke
@@ -43,3 +43,5 @@ against repo-relative paths, and nothing matches.
 ## What changed
 
 Nothing yet. Filed from the 2026-10-29 sgrep/repomap audit.
+
+Resolved: --focus is resolved against DIR (absolute made relative, outside DIR exits 2, on-disk case used); pinned by test_focus_absolute_or_other_case_resolves_against_dir, repomap v0.6.2.

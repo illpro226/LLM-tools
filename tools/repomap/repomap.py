@@ -31,7 +31,7 @@ import posixpath
 import re
 import sys
 
-__version__ = "0.6.1"
+__version__ = "0.6.2"
 
 # ADR-007: the token cap is on by default. An orientation map is read at
 # the start of a task, when context is most valuable; 3000 covers a
@@ -842,6 +842,42 @@ def _fit_tree(ctx, limit):
 
 # --------------------------------------------------------------------- CLI
 
+def _resolve_focus(root, raw):
+    """--focus as a DIR-relative path in its on-disk case, or None for DIR
+    itself. An absolute path, or one in another case on a case-insensitive
+    filesystem, passed the existence check and then matched no file."""
+    path = raw
+    if os.path.isabs(path):
+        try:
+            path = os.path.relpath(path, os.path.abspath(root))
+        except ValueError:   # another drive
+            path = os.pardir
+    # normpath: `./tools/x` kept its `./` and matched no file.
+    focus = posixpath.normpath(path.replace("\\", "/")).strip("/")
+    if focus == "..":
+        focus += "/"
+    if focus.startswith("../"):
+        raise RepomapError("--focus path is outside %s: %s" % (root, raw))
+    if focus == ".":
+        return None
+    here, parts = root, []
+    for part in focus.split("/"):
+        try:
+            names = os.listdir(here)
+        except OSError:
+            names = []
+        if part not in names:
+            folded = [n for n in names if n.casefold() == part.casefold()]
+            if len(folded) != 1:
+                raise RepomapError("--focus path not found under %s: %s"
+                                   % (root, raw))
+            part = folded[0]
+        parts.append(part)
+        here = os.path.join(here, part)
+    return "/".join(parts)
+
+
+
 def main(argv=None):
     try:  # error text carries the same non-ASCII punctuation as output;
         # a cp1252 console default turns it into invalid UTF-8 bytes
@@ -868,16 +904,7 @@ def main(argv=None):
     try:
         if not os.path.isdir(args.dir):
             raise RepomapError("not a directory: %s" % args.dir)
-        focus = None
-        if args.focus:
-            # normpath: `./tools/x` kept its `./` and matched no file.
-            focus = posixpath.normpath(
-                args.focus.replace("\\", "/")).strip("/")
-            if focus == ".":
-                focus = None
-            if focus and not os.path.exists(os.path.join(args.dir, focus)):
-                raise RepomapError("--focus path not found under %s: %s"
-                                   % (args.dir, args.focus))
+        focus = _resolve_focus(args.dir, args.focus) if args.focus else None
         pats = _load_gitignore(args.dir)
         tree, files, total = scan(args.dir, pats)
         rank(files)
