@@ -31,7 +31,7 @@ import posixpath
 import re
 import sys
 
-__version__ = "0.6.0"
+__version__ = "0.6.1"
 
 # ADR-007: the token cap is on by default. An orientation map is read at
 # the start of a task, when context is most valuable; 3000 covers a
@@ -434,33 +434,73 @@ def extractor_for(ext):
 
 # ------------------------------------------------------------------ walker
 
-def _load_gitignore(root):
-    """Root .gitignore, simple subset: names, globs, dir/ patterns.
+def _gitignore_dirs(root):
+    """(dir, prefix) for DIR and each ancestor up to the enclosing repo
+    root; prefix is DIR's path relative to that dir, so a rule anchored
+    there still matches. Outside a repository, DIR alone."""
+    here = os.path.abspath(root)
+    chain, prefix = [], ""
+    while True:
+        chain.append((here, prefix))
+        if os.path.exists(os.path.join(here, ".git")):
+            return chain
+        parent = os.path.dirname(here)
+        if parent == here:
+            return chain[:1]
+        prefix = os.path.basename(here) + "/" + prefix
+        here = parent
 
-    Negations and nested .gitignore files are not supported (heuristic).
+
+def _load_gitignore(root):
+    """.gitignore files from DIR up to the repo root, simple subset: names,
+    globs, dir/ patterns, each relative to its own directory. A subtree
+    call (`repomap tools/x`) used to read only DIR/.gitignore and map
+    build output the repo root ignores. An ancestor's rule that would
+    ignore DIR itself is dropped: DIR was asked for by name (a home
+    directory repo that denies `/*` must not blank every map below it).
+
+    Negations and .gitignore files below DIR are not supported (heuristic).
     """
     pats = []
-    try:
-        # utf-8-sig: a BOM glued to the first rule un-ignored it. replace:
-        # one latin-1 byte in a comment raised UnicodeDecodeError.
-        with open(os.path.join(root, ".gitignore"), encoding="utf-8-sig",
-                  errors="replace") as fh:
-            for line in fh:
-                s = line.strip()
-                if not s or s.startswith("#") or s.startswith("!"):
-                    continue
-                pats.append(s.rstrip("/").lstrip("/"))
-    except OSError:
-        pass
+    for base, prefix in _gitignore_dirs(root):
+        try:
+            # utf-8-sig: a BOM glued to the first rule un-ignored it.
+            # replace: one latin-1 byte in a comment raised
+            # UnicodeDecodeError.
+            with open(os.path.join(base, ".gitignore"), encoding="utf-8-sig",
+                      errors="replace") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            s = line.strip()
+            if not s or s.startswith("#") or s.startswith("!"):
+                continue
+            s = s.rstrip("/")
+            rule = (prefix, s.lstrip("/"), "/" in s)
+            if rule[1] and not (prefix and _rule_hits(rule,
+                                                      prefix.rstrip("/"))):
+                pats.append(rule)
     return pats
 
 
+def _rule_hits(rule, rel, name=None):
+    """Does one (prefix, pattern, anchored) rule ignore `rel` (relative to
+    DIR) or a directory above it? Anchored rules (a slash in them) match
+    whole leading path segments of prefix + rel, as git's do."""
+    prefix, p, anchored = rule
+    full = prefix + rel
+    if not anchored:
+        name = name if name is not None else full.rsplit("/", 1)[-1]
+        return (fnmatch.fnmatch(name, p) or fnmatch.fnmatch(full, p)
+                or fnmatch.fnmatch(full, p + "/*"))
+    parts = full.split("/")
+    n = p.count("/") + 1
+    return len(parts) >= n and fnmatch.fnmatch("/".join(parts[:n]), p)
+
+
 def _ignored(rel, name, pats):
-    for p in pats:
-        if (fnmatch.fnmatch(name, p) or fnmatch.fnmatch(rel, p)
-                or fnmatch.fnmatch(rel, p + "/*")):
-            return True
-    return False
+    return any(_rule_hits(rule, rel, name) for rule in pats)
 
 
 def _skip_dir(name):

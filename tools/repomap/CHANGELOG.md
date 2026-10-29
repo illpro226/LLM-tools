@@ -1,5 +1,12 @@
 # repomap Changelog
 
+- 2026-10-29: v0.6.1 — **`repomap sub` ignored the repo root's
+  `.gitignore`**: only DIR/.gitignore was read, so a subtree call mapped
+  build output the repo ignores. Every `.gitignore` from DIR up to the
+  enclosing repo root now applies, each relative to its own directory;
+  slash-anchored rules match whole path segments, and an ancestor rule that
+  would ignore DIR itself is dropped (a home-directory repo denying `/*`
+  must not blank the map). 2 new tests (40 total).
 - 2026-10-29: v0.6.0 — **DIR was repeated on every outline line**, so an
   absolute DIR got far fewer outlines (`repomap <abs>/tools/repoindex`: 7
   of 26, no signatures; relative: 19 with signatures) and the tree-only

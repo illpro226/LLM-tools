@@ -512,3 +512,30 @@ def test_absolute_dir_gets_the_same_map_as_relative(capsys, monkeypatch):
 def test_estimate_rounds_up():
     assert repomap._est(["abc"]) == 1      # 4 bytes with the newline
     assert repomap._est(["abcd"]) == 2     # 5 bytes: over one token
+
+
+def test_subdir_applies_repo_root_gitignore(tmp_path, capsys):
+    # `repomap sub` read only sub/.gitignore and mapped sub/out/, which the
+    # repo root ignores.
+    root = _mini(tmp_path, {".gitignore": "out/\nsub/gen.py\n",
+                            "sub/h.py": "def helper():\n    pass\n",
+                            "sub/gen.py": "def generated():\n    pass\n",
+                            "sub/out/x.py": "def ignored():\n    pass\n"})
+    os.mkdir(os.path.join(root, ".git"))
+    out = run([os.path.join(root, "sub"), "--max-tokens", "0"], capsys)[1]
+    assert "helper" in out
+    assert "ignored" not in out and "out/" not in out
+    assert "generated" not in out           # anchored rule, relative to root
+
+
+def test_ancestor_rule_that_ignores_dir_itself_is_dropped(tmp_path, capsys):
+    # A default-deny repo above DIR (a home directory versioning only its
+    # dotfiles: `/*` plus negations) must not blank the map DIR asked for.
+    root = _mini(tmp_path, {".gitignore": "/*\n!/.gitignore\n*.log\n",
+                            "work/proj/a.py": "def kept():\n    pass\n",
+                            "work/proj/b.log": "x\n"})
+    os.mkdir(os.path.join(root, ".git"))
+    out = run([os.path.join(root, "work", "proj"), "--max-tokens", "0"],
+              capsys)[1]
+    assert "kept" in out
+    assert "b.log" not in out               # the other rules still apply

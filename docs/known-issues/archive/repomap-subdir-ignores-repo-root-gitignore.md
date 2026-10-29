@@ -1,8 +1,8 @@
 # ISS — repomap on a subdirectory ignores the repository's root .gitignore
 
-Status: open
+Status: resolved
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 Severity: bug (docs say "root `.gitignore`", which reads as the repo root)
 
 ## What broke
@@ -46,3 +46,5 @@ case.
 ## What changed
 
 Nothing yet. Filed from the 2026-10-29 sgrep/repomap audit.
+
+Resolved: every .gitignore from DIR up to the repo root applies, relative to its own directory (ancestor rules that would ignore DIR itself are dropped); pinned by test_subdir_applies_repo_root_gitignore, repomap v0.6.1.

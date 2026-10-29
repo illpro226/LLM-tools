@@ -19,8 +19,11 @@ build_output(ctx) ──► re-render at lower detail until within budget
 
 - **Walker / tree pruner** (`scan`) — walks the directory applying a built-in
   skip list (`node_modules`, `dist`, `build`, `target`, `__pycache__`, …), a
-  skip of dot-directories (except `.github`), and a simple subset of the root
-  `.gitignore` (names, globs, `dir/` patterns; no negation, no nested files).
+  skip of dot-directories (except `.github`), and a simple subset of every
+  `.gitignore` from DIR up to the enclosing repo root, each relative to its
+  own directory (names, globs, `dir/` patterns, slash-anchored rules matched
+  by whole segments; an ancestor rule that would ignore DIR itself is
+  dropped; no negation, no files below DIR).
   Produces both the nested tree and the source-file records in one pass.
 - **Symbol extractors** — one per language family, chosen by extension in
   `extractor_for` (see DECISIONS.md ADR-004 for why not tree-sitter): Python
