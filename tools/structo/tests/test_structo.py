@@ -462,14 +462,17 @@ def test_budget_collapses_nesting_but_keeps_top_level(capsys):
     assert not any(l.startswith("id:") for l in lines)  # deep keys gone
 
 
-def test_budget_csv_drops_samples_then_detail(capsys):
-    full = ok([fx("sample.csv")], capsys)
+def test_budget_csv_drops_samples_then_detail(monkeypatch, capsys):
+    # Relative path: the header echoes it, and a deep checkout's absolute
+    # path alone used to overrun the 45-token budget below.
+    monkeypatch.chdir(FIX)
+    full = ok(["sample.csv"], capsys)
     budget = structo._est(full.splitlines()) - 3
-    out = ok([fx("sample.csv"), "--max-tokens", str(budget)], capsys)
+    out = ok(["sample.csv", "--max-tokens", str(budget)], capsys)
     assert structo._est(out.splitlines()) <= budget
     assert "sample rows" not in out
     assert "columns (4), rows 5:" in out
-    tiny = ok([fx("sample.csv"), "--max-tokens", "45"], capsys)
+    tiny = ok(["sample.csv", "--max-tokens", "45"], capsys)
     assert structo._est(tiny.splitlines()) <= 45
     assert "columns (4)" in tiny                # top level never dropped
 
@@ -859,3 +862,118 @@ def test_bool_seen_both_ways_prints_no_example(tmp_path, capsys):
                  encoding="utf-8")
     out = norm(ok([str(p)], capsys))
     assert "on: bool 100%" in out
+
+
+# ------------------------------------------------- malformed / exotic json
+
+def _json(tmp_path, text, name="m.json"):
+    p = tmp_path / name
+    p.write_text(text, encoding="utf-8")
+    return str(p)
+
+
+@pytest.mark.parametrize("text,where", [
+    ('{"a":1}}', "line 1, col 8 (unexpected '}'"),      # was IndexError
+    ('{"a":[1,2}', "line 1, col 10 (unexpected '}'; expected ',' or ']'"),
+    ('{"a":1', "unexpected end of input"),              # truncated download
+    ("garbage", "line 1, col 1 (unexpected 'g'"),
+    ('{"a" 1}', "expected ':'"),
+    ("{a:1}", "expected a string key"),
+    ("[1 2]", "expected ',' or ']'"),
+    ('{"a":tru}', "invalid literal 'tru'"),
+    ('{"a":1e}', "invalid literal '1e'"),
+    ("[1,2,]", "unexpected ']'; expected a value"),
+    ('{"a":1}{"b":2}', "try --format jsonl"),
+    ('{"a":"x', "unterminated string"),
+    ('["\\x"]', "invalid escape"),
+    ('{"a":1,\n "b":}', "line 2, col 6"),
+])
+def test_malformed_json_is_one_line_error_exit_2(tmp_path, capsys, text,
+                                                  where):
+    path = _json(tmp_path, text)
+    for extra in ([], ["--path", "zz", "--raw"], ["--select", "a"]):
+        code, out, err = run([path] + extra, capsys)
+        if extra and code == 2 and "invalid JSON" not in err:
+            continue        # --raw/--select may stop before the bad byte
+        assert code == 2, (text, extra, out)
+        if not extra:   # unbudgeted --select streams rows before the error
+            assert out == ""
+        assert err.count("\n") == 1 and "Traceback" not in err
+        assert err.startswith("structo: %s: invalid JSON at " % path)
+        if not extra:
+            assert where in err, err
+
+
+def test_empty_json_file_is_refused_like_csv(tmp_path, capsys):
+    for text in ("", "  \n"):
+        path = _json(tmp_path, text)
+        code, out, err = run([path], capsys)
+        assert code == 2 and out == ""
+        assert "is empty; no structure to report" in err
+
+
+def test_json_nan_and_infinity_are_floats(tmp_path, capsys):
+    path = _json(tmp_path, '{"a":NaN,"b":1,"c":Infinity,"d":-Infinity}')
+    out = norm(ok([path], capsys))
+    assert "a: float 100% e.g. NaN" in out
+    assert "b: int 100% e.g. 1" in out
+    assert "c: float 100% e.g. Infinity" in out
+    assert "d: float 100% e.g. -Infinity" in out
+    assert ok([path, "--path", "c", "--raw"], capsys) == "Infinity\n"
+
+
+def test_json_escapes_are_decoded_in_schema(tmp_path, capsys):
+    path = _json(tmp_path, r'{"q\"x":1,"t":"caf\u00e9","path":"C:\\Users",'
+                           r'"nl":"a\nb","a\nb":2}')
+    out = norm(ok([path], capsys))
+    assert 'q"x: int 100% e.g. 1' in out
+    assert 't: str 100% e.g. "café"' in out
+    assert r'path: str 100% e.g. "C:\\Users"' in out
+    assert r'nl: str 100% e.g. "a\nb"' in out      # one line, not two
+    assert r"a\nb: int 100% e.g. 2" in out
+
+
+def test_long_json_keys_are_not_truncated_or_merged(tmp_path, capsys):
+    p = "p" * 64
+    path = _json(tmp_path, '{"%sA":1,"%sB":"s"}' % (p, p))
+    out = norm(ok([path, "--max-tokens", "0"], capsys))
+    assert "%sA: int 100%% e.g. 1" % p in out
+    assert '%sB: str 100%% e.g. "s"' % p in out
+    assert ok([path, "--path", p + "B", "--raw"], capsys) == "s\n"
+
+
+def test_long_json_string_values_are_still_capped(tmp_path, capsys):
+    path = _json(tmp_path, '{"s":"%s"}' % ("x" * 5000))
+    out = ok([path], capsys)
+    assert '"%s…"' % ("x" * structo.EXAMPLE_CAP) in out
+    assert len(out) < 300
+
+
+@pytest.mark.parametrize("ext,delim", [("csv", ","), ("tsv", "\t")])
+def test_wide_csv_honours_the_budget(tmp_path, monkeypatch, capsys, ext,
+                                     delim):
+    monkeypatch.chdir(tmp_path)     # header echoes the path; keep it short
+    p = tmp_path / ("wide." + ext)
+    p.write_text(delim.join("c%d" % i for i in range(3000)) + "\n"
+                 + delim.join("1" for _ in range(3000)) + "\n",
+                 encoding="utf-8")
+    for budget in (2000, 200, 50):
+        out = ok([p.name, "--max-tokens", str(budget)], capsys)
+        assert structo._est(out.splitlines()) <= budget, budget
+        assert "columns (3000): c0, c1" in out
+        assert "more columns)" in out
+        assert "(detail collapsed for --max-tokens)" in out
+
+
+def test_many_attribute_xml_honours_the_budget(tmp_path, monkeypatch,
+                                                capsys):
+    monkeypatch.chdir(tmp_path)
+    p = tmp_path / "attrs.xml"
+    p.write_text("<r %s/>" % " ".join('a%d="1"' % i for i in range(3000)),
+                 encoding="utf-8")
+    for budget in (2000, 200, 50):
+        out = ok([p.name, "--max-tokens", str(budget)], capsys)
+        assert structo._est(out.splitlines()) <= budget, budget
+        assert "r ×1  @a0 ×1" in out
+        assert "more attributes)" in out
+        assert "(nesting collapsed for --max-tokens)" in out

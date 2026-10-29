@@ -46,3 +46,5 @@ unexpected characters, and never checks at EOF that the stack is empty.
 Nothing yet. Found in the 2026-10-29 xread/structo audit. Related, filed
 separately: `structo-json-tracebacks-on-unbalanced-brackets.md`,
 `structo-json-nan-infinity-corrupt-the-schema.md`.
+
+Resolved: validating streaming JSON tokenizer (decoded escapes, uncapped keys, NaN/Infinity as floats, one-line exit-2 errors with line/col), structo v0.8.0.

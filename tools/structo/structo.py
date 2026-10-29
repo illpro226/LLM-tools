@@ -41,7 +41,7 @@ import shutil
 import sys
 import tempfile
 
-__version__ = "0.7.1"
+__version__ = "0.8.1"
 
 DEFAULT_SAMPLE = 10
 # ADR-006: schema output is capped by default; --select/--raw are not.
@@ -94,67 +94,130 @@ def fit(levels, budget):
 
 _UNESCAPE = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f",
              "n": "\n", "r": "\r", "t": "\t"}
+_JSON_NUMBER = re.compile(r"-?(?:0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?\Z")
+# Python's json.dumps writes NaN/Infinity by default (pandas and numpy dumps,
+# metrics files) and json.load reads them back, so they are floats here.
+# Skipped as unknown characters, they used to shift every later key/value
+# pairing in the object by one.
+_JSON_CONSTANTS = {"true": "bool", "false": "bool", "null": "null",
+                   "NaN": "float", "Infinity": "float", "-Infinity": "float"}
+_ATOM_START = frozenset("-0123456789tfnNI")
+_ATOM_CHARS = frozenset("+-.0123456789_abcdefghijklmnopqrstuvwxyz"
+                        "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+_HEX = frozenset("0123456789abcdefABCDEF")
+# Grammar states: what the next token may be.
+_VALUE, _VALUE_OR_CLOSE, _KEY, _KEY_OR_CLOSE, _COLON, _SEP, _END = range(7)
+_EXPECTED = {_VALUE: "a value", _VALUE_OR_CLOSE: "a value or ']'",
+             _KEY: "a string key", _KEY_OR_CLOSE: "a string key or '}'",
+             _COLON: "':'", _END: "end of input"}
+STRING_CAP = 64
 
 
-def json_events(fh, full=False):
-    """full=False caps strings at 64 chars and keeps escapes undecoded —
-    enough for schema examples. full=True decodes escapes (incl. \\uXXXX
-    surrogate pairs) and keeps whole strings, for --raw extraction."""
-    stack = []
-    expect_key = False
-    mode = 0          # 0 normal, 1 string, 2 number/literal, 3 \uXXXX
+def json_events(fh, full=False, name="input"):
+    """Validating, streaming JSON tokenizer.
+
+    Malformed input raises StructoError naming `name` and the line/column:
+    a lenient tokenizer turned truncated or broken files into confident
+    schemas, and unbalanced closers into tracebacks. Escapes are always
+    decoded, and keys are never shortened — keys are what the schema merges
+    on and what --path matches. full=False caps string *values* at 64 chars,
+    enough for examples; full=True keeps them whole, for --raw/--select."""
+    stack = []          # "o" / "a" per open container
+    state = _VALUE
+    mode = 0            # 0 normal, 1 string, 2 number/literal, 3 \uXXXX
     esc = False
+    is_key = False
     sbuf, slen = [], 0
     ubuf = []
     abuf = []
     out = []
+    line, line_start, pos = 1, 0, 0     # pos: absolute character offset
+    atom_at = (1, 1)
 
-    def end_container(tok):
-        nonlocal expect_key
-        if stack:
-            stack.pop()
-        out.append((tok,))
-        if stack and stack[-1] == "o":
-            expect_key = True
+    def fail(msg, at=None):
+        ln, col = at or (line, pos - line_start + 1)
+        raise StructoError("%s: invalid JSON at line %d, col %d (%s)"
+                           % (name, ln, col, msg))
+
+    def unexpected(ch):
+        if state == _SEP:
+            want = "',' or '%s'" % ("}" if stack[-1] == "o" else "]")
+        else:
+            want = _EXPECTED[state]
+        msg = "unexpected %s; expected %s" % (
+            "%r" % ch if ch else "end of input", want)
+        if state == _END and ch in ("{", "["):
+            msg += "; one value per line is jsonl: try --format jsonl"
+        fail(msg)
+
+    def value_done():
+        nonlocal state
+        state = _SEP if stack else _END
 
     def end_atom():
-        nonlocal mode, expect_key
+        nonlocal mode
         text = "".join(abuf)
         abuf.clear()
         mode = 0
-        if text in ("true", "false"):
-            kind = "bool"
-        elif text == "null":
-            kind = "null"
-        elif any(c in text for c in ".eE"):
-            kind = "float"
-        else:
-            kind = "int"
+        kind = _JSON_CONSTANTS.get(text)
+        if kind is None:
+            m = _JSON_NUMBER.match(text)
+            if m is None:
+                fail("invalid literal %r" % text[:40], atom_at)
+            kind = "float" if (m.group(1) or m.group(2)) else "int"
         out.append(("scalar", kind, text))
-        if stack and stack[-1] == "o":
-            expect_key = True
+        value_done()
 
     def normal(ch):
-        nonlocal mode, expect_key, slen
+        nonlocal mode, state, is_key, slen, atom_at
+        if ch in " \t\r\n":
+            return
         if ch == '"':
+            if state in (_KEY, _KEY_OR_CLOSE):
+                is_key = True
+            elif state in (_VALUE, _VALUE_OR_CLOSE):
+                is_key = False
+            else:
+                unexpected(ch)
             mode = 1
             sbuf.clear()
             slen = 0
-        elif ch == "{":
-            out.append(("{",))
-            stack.append("o")
-            expect_key = True
-        elif ch == "}":
-            end_container("}")
-        elif ch == "[":
-            out.append(("[",))
-            stack.append("a")
-        elif ch == "]":
-            end_container("]")
-        elif ch in "-0123456789tfn":
+        elif ch == "{" or ch == "[":
+            if state not in (_VALUE, _VALUE_OR_CLOSE):
+                unexpected(ch)
+            out.append((ch,))
+            if ch == "{":
+                stack.append("o")
+                state = _KEY_OR_CLOSE
+            else:
+                stack.append("a")
+                state = _VALUE_OR_CLOSE
+        elif ch == "}" or ch == "]":
+            kind = "o" if ch == "}" else "a"
+            empty = _KEY_OR_CLOSE if kind == "o" else _VALUE_OR_CLOSE
+            if not stack or stack[-1] != kind \
+                    or state not in (_SEP, empty):
+                unexpected(ch)
+            stack.pop()
+            out.append((ch,))
+            value_done()
+        elif ch == ",":
+            if state != _SEP:
+                unexpected(ch)
+            state = _KEY if stack[-1] == "o" else _VALUE
+        elif ch == ":":
+            if state != _COLON:
+                unexpected(ch)
+            state = _VALUE
+        elif ch in _ATOM_START and state in (_VALUE, _VALUE_OR_CLOSE):
             mode = 2
+            atom_at = (line, pos - line_start + 1)
             abuf.append(ch)
-        # whitespace, ',' and ':' are structure we do not need
+        else:
+            unexpected(ch)
+
+    def keep():
+        return full or is_key or slen < STRING_CAP
 
     while True:
         chunk = fh.read(65536)
@@ -164,34 +227,32 @@ def json_events(fh, full=False):
             if mode == 1:
                 if esc:
                     esc = False
-                    if full:
-                        if ch == "u":
-                            mode = 3
-                            ubuf.clear()
-                        else:
-                            sbuf.append(_UNESCAPE.get(ch, ch))
-                    else:
-                        if slen < 64:
-                            sbuf.append(ch)
+                    if ch == "u":
+                        mode = 3
+                        ubuf.clear()
+                    elif ch in _UNESCAPE:
+                        if keep():
+                            sbuf.append(_UNESCAPE[ch])
                         slen += 1
+                    else:
+                        fail("invalid escape '\\%s'" % ch)
                 elif ch == "\\":
                     esc = True
                 elif ch == '"':
                     mode = 0
                     text = "".join(sbuf)
-                    if stack and stack[-1] == "o" and expect_key:
+                    if is_key:
                         out.append(("key", text))
-                        expect_key = False
+                        state = _COLON
                     else:
                         out.append(("scalar", "str", text))
-                        if stack and stack[-1] == "o":
-                            expect_key = True
+                        value_done()
                 else:
-                    if full or slen < 64:
+                    if keep():
                         sbuf.append(ch)
                     slen += 1
             elif mode == 2:
-                if ch in "+-.eE0123456789truefalsn":
+                if ch in _ATOM_CHARS:
                     abuf.append(ch)
                 else:
                     end_atom()
@@ -200,25 +261,37 @@ def json_events(fh, full=False):
                 ubuf.append(ch)
                 if len(ubuf) == 4:
                     mode = 1
-                    try:
-                        cp = int("".join(ubuf), 16)
-                    except ValueError:
-                        cp = 0xFFFD
+                    if not _HEX.issuperset(ubuf):
+                        fail("invalid escape '\\u%s'" % "".join(ubuf))
+                    cp = int("".join(ubuf), 16)
                     if 0xDC00 <= cp <= 0xDFFF and sbuf \
                             and 0xD800 <= ord(sbuf[-1]) <= 0xDBFF:
                         hi = ord(sbuf[-1])       # pair with high surrogate
                         sbuf[-1] = chr(0x10000 + ((hi - 0xD800) << 10)
                                        + (cp - 0xDC00))
                     else:
-                        sbuf.append(chr(cp))
+                        if keep():
+                            sbuf.append(chr(cp))
+                        slen += 1
             else:
                 normal(ch)
+            if ch == "\n":
+                line += 1
+                line_start = pos + 1
+            pos += 1
             if out:
                 yield from out
                 out.clear()
     if mode == 2:
         end_atom()
-        yield from out
+    elif mode:
+        fail("unterminated string")
+    if state == _VALUE and not stack:
+        # Same wording as the sniffer's empty-file refusal.
+        raise StructoError("%s is empty; no structure to report" % name)
+    if state != _END:
+        unexpected("")
+    yield from out
 
 
 def value_events(value):
@@ -357,8 +430,10 @@ def _merge_scalar(node, kind, text):
     node["count"] += 1
     node["types"][kind] = node["types"].get(kind, 0) + 1
     if kind == "str":
-        example = '"%s"' % (text[:EXAMPLE_CAP]
-                            + ("…" if len(text) > EXAMPLE_CAP else ""))
+        # JSON-quoted, so "a\nb" stays one line and "C:\\x" reads as written.
+        example = json.dumps(text[:EXAMPLE_CAP], ensure_ascii=False)
+        if len(text) > EXAMPLE_CAP:
+            example = example[:-1] + '…"'
     elif kind in ("int", "float", "datetime"):
         example = text
     elif kind == "bool":
@@ -462,6 +537,11 @@ class Shape:
                         node["sampled"] = True
 
 
+# A key is printed as-is (so it can be pasted into --path), except that
+# control characters are escaped: a raw newline in a key broke the line.
+_KEY_ESCAPES = {i: json.dumps(chr(i))[1:-1] for i in range(32)}
+
+
 def render_schema(shape, level, key_cap=0):
     # level 0: full; 1: no examples; 2: depth<=2, no percentages;
     # 3: top-level keys only
@@ -475,7 +555,7 @@ def render_schema(shape, level, key_cap=0):
     def emit(name, node, parent_objs, depth):
         types = "|".join(sorted(node["types"],
                                 key=lambda t: (-node["types"][t], t)))
-        parts = ["%s: %s" % (name, types or "empty")]
+        parts = ["%s: %s" % (name.translate(_KEY_ESCAPES), types or "empty")]
         if name == "root" and node["count"] > 1:
             parts[0] += " ×%d" % node["count"]
         if parent_objs and level < 2:
@@ -605,14 +685,25 @@ def _straw(v, cap=12):
     return '"%s"' % (v[:cap] + ("…" if len(v) > cap else ""))
 
 
-def render_csv(model, level):
+def _capped(names, cap, noun):
+    """Comma list of names, at most `cap` of them (0 = all)."""
+    if not cap or len(names) <= cap:
+        return ", ".join(names)
+    return "%s … (+%d more %s)" % (", ".join(names[:cap]),
+                                   len(names) - cap, noun)
+
+
+def render_csv(model, level, col_cap=0):
     # level 0: full + sample rows; 1: no sample rows; 2: type+null only;
-    # 3: column names + row count
+    # 3: column names + row count. col_cap (0 = unlimited) limits the
+    # names listed at level 3: a 3000-column file otherwise printed every
+    # header name on one line, whatever the budget.
     cols, rows = model["cols"], model["rows"]
     if level >= 3:
-        return ["columns (%d): %s" % (len(cols),
-                                      ", ".join(c["name"] for c in cols)),
-                "rows %d" % rows]
+        return ["columns (%d): %s" % (len(cols), _capped(
+                    [c["name"] for c in cols], col_cap, "columns")),
+                "rows %d" % rows,
+                "(detail collapsed for --max-tokens)"]
     out = ["columns (%d), rows %d:" % (len(cols), rows)]
     width = max(len(c["name"]) for c in cols)
     for col in cols:
@@ -755,8 +846,10 @@ def summarize_xml(path):
     return root
 
 
-def render_xml(model, level):
-    # level 0: full depth; 1: depth 2; 2: depth 1 + note
+def render_xml(model, level, attr_cap=0):
+    # level 0: full depth; 1: depth 2; 2: depth 1 + note. attr_cap
+    # (0 = unlimited) limits attributes listed per element: one element
+    # with 3000 attributes printed all of them at any budget.
     max_depth = {0: 99, 1: 2, 2: 1}[level]
     out = []
 
@@ -764,7 +857,11 @@ def render_xml(model, level):
         parts = ["%s ×%d" % (tag, node["count"])]
         attrs = sorted(node["attrs"].items(), key=lambda kv: (-kv[1], kv[0]))
         if attrs:
-            parts.append(" ".join("@%s ×%d" % (a, n) for a, n in attrs))
+            shown = attrs[:attr_cap] if attr_cap else attrs
+            text = " ".join("@%s ×%d" % (a, n) for a, n in shown)
+            if len(shown) < len(attrs):
+                text += " … (+%d more attributes)" % (len(attrs) - len(shown))
+            parts.append(text)
         if node["text"]:
             parts.append("text ×%d" % node["text"])
         out.append("  " * (depth - 1) + "  ".join(parts))
@@ -1102,7 +1199,7 @@ def iter_records(path, fmt, segs):
                 yield record
     elif fmt in ("json", "yaml"):
         with open(path, encoding=TEXT_ENCODING, errors="replace") as fh:
-            events = iter(json_events(fh, full=True) if fmt == "json"
+            events = iter(json_events(fh, True, path) if fmt == "json"
                           else yaml_events(fh))
             first = next(events, _MISSING)
             if first is not _MISSING and segs:
@@ -1170,7 +1267,7 @@ def extract_raw(path, fmt, target):
         value = _walk(record, target[1:])
     elif fmt == "json":
         with open(path, encoding=TEXT_ENCODING, errors="replace") as fh:
-            value = extract_value(json_events(fh, full=True), target)
+            value = extract_value(json_events(fh, True, path), target)
     elif fmt == "toml":
         value = _walk(toml_value(path), target)
     else:
@@ -1193,7 +1290,7 @@ def summarize(path, fmt, sample, target):
         records = None
         if fmt == "json":
             with open(path, encoding=TEXT_ENCODING, errors="replace") as fh:
-                shape.feed(json_events(fh))
+                shape.feed(json_events(fh, name=path))
         elif fmt == "yaml":
             with open(path, encoding=TEXT_ENCODING, errors="replace") as fh:
                 shape.feed(yaml_events(fh))
@@ -1248,11 +1345,17 @@ def summarize(path, fmt, sample, target):
         with open(path, encoding=TEXT_ENCODING, errors="replace",
                   newline="") as fh:
             model = summarize_csv(fh, "\t" if fmt == "tsv" else ",")
-        return "", [lambda lv=lv: render_csv(model, lv)
-                    for lv in (0, 1, 2, 3)]
+        # Same capped bottom rungs as the JSON key ladder (ADR-006): the
+        # names-only rung is still one name per column.
+        return "", ([lambda lv=lv: render_csv(model, lv)
+                     for lv in (0, 1, 2, 3)]
+                    + [lambda kc=kc: render_csv(model, 3, col_cap=kc)
+                       for kc in (100, 40, 15, 5)])
     if fmt == "xml":
         model = summarize_xml(path)
-        return "", [lambda lv=lv: render_xml(model, lv) for lv in (0, 1, 2)]
+        return "", ([lambda lv=lv: render_xml(model, lv) for lv in (0, 1, 2)]
+                    + [lambda kc=kc: render_xml(model, 2, attr_cap=kc)
+                       for kc in (100, 40, 15, 5)])
     with open(path, encoding=TEXT_ENCODING, errors="replace") as fh:
         model = summarize_log(fh, path)
     return "", [lambda lv=lv: render_log(model, lv) for lv in (0, 1, 2)]
