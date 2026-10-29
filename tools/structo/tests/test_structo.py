@@ -462,14 +462,17 @@ def test_budget_collapses_nesting_but_keeps_top_level(capsys):
     assert not any(l.startswith("id:") for l in lines)  # deep keys gone
 
 
-def test_budget_csv_drops_samples_then_detail(capsys):
-    full = ok([fx("sample.csv")], capsys)
+def test_budget_csv_drops_samples_then_detail(monkeypatch, capsys):
+    # Relative path: the header echoes it, and a deep checkout's absolute
+    # path alone used to overrun the 45-token budget below.
+    monkeypatch.chdir(FIX)
+    full = ok(["sample.csv"], capsys)
     budget = structo._est(full.splitlines()) - 3
-    out = ok([fx("sample.csv"), "--max-tokens", str(budget)], capsys)
+    out = ok(["sample.csv", "--max-tokens", str(budget)], capsys)
     assert structo._est(out.splitlines()) <= budget
     assert "sample rows" not in out
     assert "columns (4), rows 5:" in out
-    tiny = ok([fx("sample.csv"), "--max-tokens", "45"], capsys)
+    tiny = ok(["sample.csv", "--max-tokens", "45"], capsys)
     assert structo._est(tiny.splitlines()) <= 45
     assert "columns (4)" in tiny                # top level never dropped
 
@@ -944,3 +947,33 @@ def test_long_json_string_values_are_still_capped(tmp_path, capsys):
     out = ok([path], capsys)
     assert '"%s…"' % ("x" * structo.EXAMPLE_CAP) in out
     assert len(out) < 300
+
+
+@pytest.mark.parametrize("ext,delim", [("csv", ","), ("tsv", "\t")])
+def test_wide_csv_honours_the_budget(tmp_path, monkeypatch, capsys, ext,
+                                     delim):
+    monkeypatch.chdir(tmp_path)     # header echoes the path; keep it short
+    p = tmp_path / ("wide." + ext)
+    p.write_text(delim.join("c%d" % i for i in range(3000)) + "\n"
+                 + delim.join("1" for _ in range(3000)) + "\n",
+                 encoding="utf-8")
+    for budget in (2000, 200, 50):
+        out = ok([p.name, "--max-tokens", str(budget)], capsys)
+        assert structo._est(out.splitlines()) <= budget, budget
+        assert "columns (3000): c0, c1" in out
+        assert "more columns)" in out
+        assert "(detail collapsed for --max-tokens)" in out
+
+
+def test_many_attribute_xml_honours_the_budget(tmp_path, monkeypatch,
+                                                capsys):
+    monkeypatch.chdir(tmp_path)
+    p = tmp_path / "attrs.xml"
+    p.write_text("<r %s/>" % " ".join('a%d="1"' % i for i in range(3000)),
+                 encoding="utf-8")
+    for budget in (2000, 200, 50):
+        out = ok([p.name, "--max-tokens", str(budget)], capsys)
+        assert structo._est(out.splitlines()) <= budget, budget
+        assert "r ×1  @a0 ×1" in out
+        assert "more attributes)" in out
+        assert "(nesting collapsed for --max-tokens)" in out

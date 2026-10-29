@@ -40,3 +40,5 @@ line, and for XML every attribute name, with no count cap.
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 xread/structo audit.
+
+Resolved: CSV/TSV column and XML attribute lists get capped bottom rungs (100/40/15/5) with a "+N more" note, structo v0.8.1.

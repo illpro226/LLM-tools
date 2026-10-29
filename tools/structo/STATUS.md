@@ -1,6 +1,6 @@
 # structo Status
 
-Implemented (v0.8.0) and passing tests.
+Implemented (v0.8.1) and passing tests.
 
 - `structo.py` — single-file CLI printing the schema and shape of a data
   file instead of its content. Formats: JSON, JSONL, YAML (via PyYAML —
@@ -71,7 +71,7 @@ Implemented (v0.8.0) and passing tests.
   CSV header or JSONL record; non-utf-8 TOML, malformed YAML, CSV errors
   and unreadable files are one-line errors with exit 2, not tracebacks.
   A CSV cell of any length is read (the 128 KiB default limit is lifted).
-- Tests: `tests/test_structo.py` (107 tests) over one committed fixture
+- Tests: `tests/test_structo.py` (110 tests) over one committed fixture
   per format plus the generated large files (slow-marked).
 
 Not done / later: XML has no `--path` zoom and no `--select`; no

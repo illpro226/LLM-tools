@@ -41,7 +41,7 @@ import shutil
 import sys
 import tempfile
 
-__version__ = "0.8.0"
+__version__ = "0.8.1"
 
 DEFAULT_SAMPLE = 10
 # ADR-006: schema output is capped by default; --select/--raw are not.
@@ -685,14 +685,25 @@ def _straw(v, cap=12):
     return '"%s"' % (v[:cap] + ("…" if len(v) > cap else ""))
 
 
-def render_csv(model, level):
+def _capped(names, cap, noun):
+    """Comma list of names, at most `cap` of them (0 = all)."""
+    if not cap or len(names) <= cap:
+        return ", ".join(names)
+    return "%s … (+%d more %s)" % (", ".join(names[:cap]),
+                                   len(names) - cap, noun)
+
+
+def render_csv(model, level, col_cap=0):
     # level 0: full + sample rows; 1: no sample rows; 2: type+null only;
-    # 3: column names + row count
+    # 3: column names + row count. col_cap (0 = unlimited) limits the
+    # names listed at level 3: a 3000-column file otherwise printed every
+    # header name on one line, whatever the budget.
     cols, rows = model["cols"], model["rows"]
     if level >= 3:
-        return ["columns (%d): %s" % (len(cols),
-                                      ", ".join(c["name"] for c in cols)),
-                "rows %d" % rows]
+        return ["columns (%d): %s" % (len(cols), _capped(
+                    [c["name"] for c in cols], col_cap, "columns")),
+                "rows %d" % rows,
+                "(detail collapsed for --max-tokens)"]
     out = ["columns (%d), rows %d:" % (len(cols), rows)]
     width = max(len(c["name"]) for c in cols)
     for col in cols:
@@ -835,8 +846,10 @@ def summarize_xml(path):
     return root
 
 
-def render_xml(model, level):
-    # level 0: full depth; 1: depth 2; 2: depth 1 + note
+def render_xml(model, level, attr_cap=0):
+    # level 0: full depth; 1: depth 2; 2: depth 1 + note. attr_cap
+    # (0 = unlimited) limits attributes listed per element: one element
+    # with 3000 attributes printed all of them at any budget.
     max_depth = {0: 99, 1: 2, 2: 1}[level]
     out = []
 
@@ -844,7 +857,11 @@ def render_xml(model, level):
         parts = ["%s ×%d" % (tag, node["count"])]
         attrs = sorted(node["attrs"].items(), key=lambda kv: (-kv[1], kv[0]))
         if attrs:
-            parts.append(" ".join("@%s ×%d" % (a, n) for a, n in attrs))
+            shown = attrs[:attr_cap] if attr_cap else attrs
+            text = " ".join("@%s ×%d" % (a, n) for a, n in shown)
+            if len(shown) < len(attrs):
+                text += " … (+%d more attributes)" % (len(attrs) - len(shown))
+            parts.append(text)
         if node["text"]:
             parts.append("text ×%d" % node["text"])
         out.append("  " * (depth - 1) + "  ".join(parts))
@@ -1328,11 +1345,17 @@ def summarize(path, fmt, sample, target):
         with open(path, encoding=TEXT_ENCODING, errors="replace",
                   newline="") as fh:
             model = summarize_csv(fh, "\t" if fmt == "tsv" else ",")
-        return "", [lambda lv=lv: render_csv(model, lv)
-                    for lv in (0, 1, 2, 3)]
+        # Same capped bottom rungs as the JSON key ladder (ADR-006): the
+        # names-only rung is still one name per column.
+        return "", ([lambda lv=lv: render_csv(model, lv)
+                     for lv in (0, 1, 2, 3)]
+                    + [lambda kc=kc: render_csv(model, 3, col_cap=kc)
+                       for kc in (100, 40, 15, 5)])
     if fmt == "xml":
         model = summarize_xml(path)
-        return "", [lambda lv=lv: render_xml(model, lv) for lv in (0, 1, 2)]
+        return "", ([lambda lv=lv: render_xml(model, lv) for lv in (0, 1, 2)]
+                    + [lambda kc=kc: render_xml(model, 2, attr_cap=kc)
+                       for kc in (100, 40, 15, 5)])
     with open(path, encoding=TEXT_ENCODING, errors="replace") as fh:
         model = summarize_log(fh, path)
     return "", [lambda lv=lv: render_log(model, lv) for lv in (0, 1, 2)]

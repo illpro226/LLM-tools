@@ -1,5 +1,13 @@
 # structo Changelog
 
+- 2026-10-29: v0.8.1 — wide CSV/TSV and many-attribute XML honour
+  `--max-tokens`. Their ladders bottomed out at every column name / every
+  attribute on one line (a 3000-column CSV was ~5000 tokens at any budget);
+  they now continue through caps of 100, 40, 15 and 5 names with a
+  `… (+N more columns|attributes)` note, as the JSON key ladder does
+  (ADR-006), and the CSV names-only rung announces the collapse. The CSV
+  budget test no longer depends on the checkout path's length. 3 new tests
+  (110 total).
 - 2026-10-29: v0.8.0 — the JSON tokenizer validates. Malformed JSON
   (unbalanced or wrong closers, truncation, bare words, missing `:`/`,`,
   trailing commas, bad literals/escapes, a second top-level value) exits 2
