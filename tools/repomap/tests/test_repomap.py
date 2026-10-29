@@ -569,7 +569,7 @@ def test_ts_regex_literal_brace_does_not_hide_later_symbols(tmp_path, capsys):
     # later top-level declaration was lost.
     root = _mini(tmp_path, {"t.ts": "export function first() {}\n"
                                     "const r = /[{]/;\n"
-                                    "const s = text.replace(/\{/g, '');\n"
+                                    "const s = text.replace(/\\{/g, '');\n"
                                     "export function third() {}\n"
                                     "const half = total / 2 / 3;\n"
                                     "export function fourth() {}\n"})
