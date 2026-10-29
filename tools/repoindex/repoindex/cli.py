@@ -7,6 +7,8 @@ import os
 import re
 import sqlite3
 import sys
+import tempfile
+import time
 from urllib.parse import quote
 
 from . import db as dbmod
@@ -53,28 +55,96 @@ def _run_repo_wide(conn, all_files, root):
     dbmod.write_test_links(conn, resolvemod.seed_tests(all_files, root))
 
 
+def _fail(msg):
+    print(f"repoindex: {msg}", file=sys.stderr)
+    return 2
+
+
+def _unreadable(db_path, root, e):
+    return (f"{os.path.relpath(db_path, root)}: unreadable index ({e}) "
+            "-- run `repoindex build`")
+
+
+_TMP_PREFIX = "index.db."
+_TMP_SUFFIX = ".tmp"
+_STALE_TMP_SECONDS = 3600
+
+
+def _sweep_stale_tmps(index_dir):
+    """Temp files a killed build left behind. Only old ones: a fresh one may
+    belong to a build running right now in another process."""
+    now = time.time()
+    for name in os.listdir(index_dir):
+        if name.startswith(_TMP_PREFIX) and _TMP_SUFFIX in name:
+            p = os.path.join(index_dir, name)
+            try:
+                if now - os.path.getmtime(p) > _STALE_TMP_SECONDS:
+                    os.remove(p)
+            except OSError:
+                pass
+
+
+def _replace_with_retry(src, dst, attempts=20, delay=0.1):
+    """os.replace is atomic, but on Windows it fails while another process
+    has dst open (a reader mid-query, a concurrent build replacing it), so
+    retry briefly before giving up."""
+    for i in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if i == attempts - 1:
+                raise
+            time.sleep(delay)
+
+
 def build(root="."):
+    """Build into a temp file beside the index, then os.replace it over the
+    old one: a reader sees the old index or the new one, never a
+    half-written one, and concurrent builds each replace a complete file."""
     root = os.path.abspath(root)
-    os.makedirs(os.path.join(root, ".repoindex"), exist_ok=True)
+    index_dir = os.path.join(root, ".repoindex")
+    os.makedirs(index_dir, exist_ok=True)
     db_path = _db_path(root)
-    if os.path.exists(db_path):
-        os.remove(db_path)
-    conn = dbmod.connect(db_path)
-    dbmod.init_schema(conn)
+    if os.path.isdir(db_path):
+        return _fail(f"{os.path.relpath(db_path, root)} is a directory "
+                     "-- remove it, then run `repoindex build`")
+    _sweep_stale_tmps(index_dir)
+    fd, tmp_path = tempfile.mkstemp(prefix=_TMP_PREFIX, suffix=_TMP_SUFFIX,
+                                    dir=index_dir)
+    os.close(fd)
+    try:
+        conn = dbmod.connect(tmp_path)
+        try:
+            dbmod.init_schema(conn)
+            paths = walkmod.scan_repo(root)
+            all_files = []
+            for rel in paths:
+                content = _read(root, rel)
+                lang = extractmod.detect_language(rel, content)
+                ef = extractmod.extract(rel, content, lang=lang)
+                all_files.append(ef)
+                dbmod.write_file_record(conn, rel, lang, _mtime(root, rel),
+                                        _hash(content))
+                dbmod.write_extracted(conn, ef)
 
-    paths = walkmod.scan_repo(root)
-    all_files = []
-    for rel in paths:
-        content = _read(root, rel)
-        lang = extractmod.detect_language(rel, content)
-        ef = extractmod.extract(rel, content, lang=lang)
-        all_files.append(ef)
-        dbmod.write_file_record(conn, rel, lang, _mtime(root, rel), _hash(content))
-        dbmod.write_extracted(conn, ef)
-
-    _run_repo_wide(conn, all_files, root)
-    conn.commit()
-    conn.close()
+            _run_repo_wide(conn, all_files, root)
+            conn.commit()
+        finally:
+            conn.close()
+        try:
+            _replace_with_retry(tmp_path, db_path)
+        except OSError as e:
+            return _fail(f"could not replace {os.path.relpath(db_path, root)}"
+                         f" ({e.strerror or e}) -- is another process "
+                         "holding it? Re-run `repoindex build`")
+    finally:
+        for p in (tmp_path, tmp_path + "-journal"):
+            if os.path.exists(p):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
     added = walkmod.ensure_gitignore_entry(root)
 
     n_symbols = sum(len(f.symbols) for f in all_files)
@@ -90,8 +160,27 @@ def update(root="."):
     db_path = _db_path(root)
     if not os.path.exists(db_path):
         return build(root)
+    if os.path.isdir(db_path):
+        return build(root)  # build reports it in one line
 
-    conn = dbmod.connect(db_path)
+    try:
+        conn = dbmod.connect(db_path)
+    except sqlite3.DatabaseError as e:
+        return _fail(_unreadable(db_path, root, e))
+    try:
+        return _update_db(conn, root)
+    except sqlite3.DatabaseError as e:
+        conn.close()
+        if "locked" in str(e):
+            return _fail(f"{os.path.relpath(db_path, root)} is locked by "
+                         "another process -- retry `repoindex update`")
+        # Corrupt, truncated or not a database: same as a missing index.
+        print(f"repoindex: {_unreadable(db_path, root, e)} -- rebuilding",
+              file=sys.stderr)
+        return build(root)
+
+
+def _update_db(conn, root):
     dbmod.init_schema(conn)
 
     known = {row[0]: (row[1], row[2], row[3]) for row in
@@ -148,8 +237,17 @@ def status(root="."):
     if not os.path.exists(db_path):
         print("repoindex: no index -- run `repoindex build`")
         return 1
+    try:
+        conn = sqlite3.connect(ro_uri(db_path), uri=True)
+        try:
+            return _status_report(conn, root)
+        finally:
+            conn.close()
+    except sqlite3.DatabaseError as e:
+        return _fail(_unreadable(db_path, root, e))
 
-    conn = dbmod.connect(db_path)
+
+def _status_report(conn, root):
     known = {row[0]: (row[1], row[2]) for row in
               conn.execute("SELECT path, language, mtime FROM files")}
     paths = set(walkmod.scan_repo(root))
@@ -168,7 +266,6 @@ def status(root="."):
             "SELECT f.language, COUNT(*) FROM symbols s "
             "JOIN files f ON f.path = s.file GROUP BY f.language"):
         lang_symbols[lang or "unknown"] = count
-    conn.close()
 
     print(f"repoindex status: {'fresh' if fresh else 'stale'}")
     if stale:
@@ -200,8 +297,8 @@ def sql(root, query):
         return 2
 
     uri = ro_uri(db_path)
-    conn = sqlite3.connect(uri, uri=True)
     try:
+        conn = sqlite3.connect(uri, uri=True)
         cur = conn.execute(query)
         rows = cur.fetchall()
     except sqlite3.Error as e:

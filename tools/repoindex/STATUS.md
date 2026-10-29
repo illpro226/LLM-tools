@@ -1,6 +1,6 @@
 # repoindex Status
 
-Implemented (v0.1.8) and passing tests.
+Implemented (v0.1.9) and passing tests.
 
 - `repoindex/` — importable package: `extract.py` (pure, filesystem-free
   `extract(path, source, lang=None) -> ExtractedFile`, ADR-006), `resolve.py`
@@ -38,7 +38,7 @@ Implemented (v0.1.8) and passing tests.
   `utf-8-sig`. The JS/TS scanner carries a multi-line template literal
   across lines, and lines split on newlines only (a form feed does not
   shift line numbers).
-- Tests: `tests/test_repoindex.py` (65 tests) against a shared fixture repo
+- Tests: `tests/test_repoindex.py` (75 tests) against a shared fixture repo
   (`tests/fixtures/repo/`) covering every relationship kind — a call cycle,
   an import cycle (`py/cyc_a.py` <-> `py/cyc_b.py`, added for `rq findcycles`),
   a dynamic/getattr call, an ambiguous bare name, reads/writes, a resolvable

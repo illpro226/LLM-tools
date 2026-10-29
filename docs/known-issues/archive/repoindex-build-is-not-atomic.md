@@ -50,3 +50,5 @@ before any data is written.
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 audit.
+
+Resolved: build writes a temp file and os.replace()s it over the index, repoindex v0.1.9

@@ -1,5 +1,13 @@
 # repoindex Changelog
 
+- 2026-10-29: v0.1.9 - **`build` is atomic.** It writes a temp file in
+  `.repoindex/` and `os.replace`s it over the old index (retrying briefly on
+  Windows while a reader holds it), so readers never see an empty index and
+  concurrent builds all succeed. **A corrupt, empty, truncated or directory
+  `index.db` is a one-line error** (exit 2) naming the file and saying to run
+  `repoindex build`; `update` rebuilds a corrupt index instead. 10 new tests
+  (75 total) (known-issues repoindex-build-is-not-atomic,
+  repoindex-corrupt-index-traceback).
 - 2026-10-21: v0.1.8 - **`extract` reads Rust symbols.** `.rs` is detected and
   parsed into symbols with brace-counted spans (struct/enum/union as `class`,
   trait as `interface`, fn/macro as `func`, impl and trait fns as
