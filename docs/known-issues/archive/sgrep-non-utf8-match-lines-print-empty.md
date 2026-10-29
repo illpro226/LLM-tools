@@ -1,8 +1,8 @@
 # ISS — sgrep prints non-UTF-8 match lines as empty text
 
-Status: open
+Status: resolved
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 Severity: bug
 
 ## What broke
@@ -36,3 +36,5 @@ UTF-16, so that case could not be reproduced here.)
 ## What changed
 
 Nothing yet. Filed from the 2026-10-29 sgrep/repomap audit.
+
+Resolved: parse_stream decodes rg's base64 `bytes` lines and paths as UTF-8 with replacement, sgrep v0.7.2

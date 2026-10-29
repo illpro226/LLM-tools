@@ -1,8 +1,8 @@
 # ISS — sgrep --counts-only drops rows under the budget without saying so
 
-Status: open
+Status: resolved
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 Severity: invariant violation (degradation is announced)
 
 ## What broke
@@ -37,3 +37,5 @@ binary search then picks the shorter list, and nothing marks it.
 ## What changed
 
 Nothing yet. Filed from the 2026-10-29 sgrep/repomap audit.
+
+Resolved: counts-only render appends the (+N more files with M matches) marker before the total, sgrep v0.8.0

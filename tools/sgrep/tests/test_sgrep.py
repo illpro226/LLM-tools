@@ -713,3 +713,130 @@ def test_output_lines_end_in_lf_on_every_platform():
                            "needle", TREE], capture_output=True)
     assert proc.returncode == 0
     assert b"\r" not in proc.stdout and proc.stdout.count(b"\n") >= 2
+
+
+@pytest.mark.parametrize("kind", ["dir", "file"])
+def test_unrunnable_rg_is_clean_exit_2(tmp_path, capsys, kind):
+    """A directory or non-executable file as --rg tracebacked with exit 1,
+    which callers read as "no matches"."""
+    if kind == "dir":
+        bad = tmp_path
+    else:
+        bad = tmp_path / "a.py"
+        bad.write_text("alpha\n")
+    code, out, err = run(["--rg", str(bad), "alpha", str(tmp_path)], capsys)
+    assert code == 2 and out == ""
+    assert err.startswith("sgrep: cannot run ripgrep (")
+    assert "Traceback" not in err and len(err.strip().splitlines()) == 1
+
+
+def test_non_utf8_line_decodes_with_replacement():
+    """rg sends {"bytes": base64} for a non-UTF-8 line; reading only "text"
+    printed the match as an empty `path:1: ` row."""
+    import base64
+    raw = b"caf" + bytes([0xE9]) + b" alpha" + bytes([10])
+    event = {"type": "match", "data": {
+        "path": {"text": "latin1.txt"}, "line_number": 1,
+        "lines": {"bytes": base64.b64encode(raw).decode()}}}
+    files = sgrep.parse_stream([json.dumps(event)])
+    assert files["latin1.txt"]["matches"] == [(1, "caf" + chr(0xFFFD) +
+                                               " alpha")]
+
+
+@needs_rg
+def test_non_utf8_match_line_shows_text(tmp_path, capsys):
+    f = tmp_path / "latin1.txt"
+    f.write_bytes(b"caf" + bytes([0xE9]) + b" alpha" + bytes([10]))
+    code, out, _ = run(["--rg", RG, "alpha", str(f)], capsys)
+    assert code == 0
+    assert out.splitlines()[1].endswith(": caf" + chr(0xFFFD) + " alpha")
+
+
+def _events(path, items):
+    """rg --json lines for [(kind, line, text)]."""
+    return [json.dumps({"type": kind, "data": {
+        "path": {"text": path}, "line_number": line,
+        "lines": {"text": text + chr(10)}}}) for kind, line, text in items]
+
+
+def test_counts_only_announces_files_cut_by_budget(capsys):
+    """--counts-only kept 7 of 300 rows under --max-tokens 40 with no
+    marker; the total line read as a summary of the rows above it."""
+    files = {"wide/f%d.txt" % i: {"count": 1, "matches": [(1, "needle")],
+                                  "contexts": {}} for i in range(1, 301)}
+    ranked = sorted(files)
+    lines = sgrep.render(ranked, files, 0, None, 7, True, False)
+    assert lines[-2] == "(+293 more files with 293 matches)"
+    assert lines[-1] == "total: 300 matches in 300 files"
+
+
+@needs_rg
+def test_counts_only_budget_drop_is_marked_e2e(tmp_path, capsys):
+    wide = tmp_path / "wide"
+    wide.mkdir()
+    for i in range(1, 301):
+        (wide / ("f%d.txt" % i)).write_text("needle %d" % i)
+    code, out, _ = run(["--rg", RG, "needle", str(wide), "--counts-only",
+                        "--max-tokens", "60"], capsys)
+    assert code == 0
+    rows = out.splitlines()
+    shown = sum(1 for r in rows if r.lstrip().startswith("1  "))
+    assert shown < 300
+    assert ("(+%d more files with %d matches)" % (300 - shown, 300 - shown)
+            in rows) or any("elided for --max-tokens" in r for r in rows)
+    assert sgrep._tokens_of(rows) <= 60
+
+
+def test_store_cap_keeps_distinct_line_after_cap():
+    """A distinct line after 250 near-duplicates was never stored, so the
+    digest called it "similar" (the archived collapse bug, past 200)."""
+    items = [("match", i + 1, "alpha = %d" % i) for i in range(250)]
+    items.append(("match", 251, "alpha DISTINCT_UNIQUE_LINE"))
+    files = sgrep.parse_stream(_events("many.py", items))
+    lines = sgrep.render(["many.py"], files, 0, None, 1, False, False)
+    assert "many.py:251: alpha DISTINCT_UNIQUE_LINE" in lines
+    assert lines[-1] == "(+249 more similar)"
+
+
+def test_store_cap_announces_unexamined_matches():
+    """Past both caps, unseen lines can't be called "similar"."""
+    items = [("match", i + 1, "beta_" + "x" * (i + 1)) for i in range(450)]
+    files = sgrep.parse_stream(_events("d.py", items))
+    assert files["d.py"]["unexamined"] == 50
+    lines = sgrep.render(["d.py"], files, 0, None, 1, False, False)
+    assert lines[-1].startswith("(+50 more not examined: past the per-file "
+                                "store cap")
+    assert not any("similar" in l for l in lines)
+
+
+def test_store_cap_keeps_context_for_every_stored_match():
+    """Context was capped at 400 lines per file, so -C 3 lost the context
+    of every match past the ~66th."""
+    items = []
+    n = 0
+    for i in range(150):
+        for k, t in enumerate(["pad a", "pad b", "pad c", "hit = %d" % i,
+                               "pad d", "pad e", "pad f"]):
+            n += 1
+            items.append(("match" if k == 3 else "context", n, t))
+    for k, t in enumerate(["pad before", "hit UNIQUE", "pad after"]):
+        n += 1
+        items.append(("match" if k == 1 else "context", n, t))
+    files = sgrep.parse_stream(_events("ctx.py", items))
+    lines = sgrep.render(["ctx.py"], files, 3, None, 1, False, False)
+    i = lines.index("ctx.py:1052: hit UNIQUE")
+    assert lines[i - 1].endswith("- pad before")
+    assert lines[i + 1].endswith("- pad after")
+
+
+@needs_rg
+def test_no_collapse_unbounded_lists_every_match(tmp_path, capsys):
+    """--no-collapse --max-tokens 0 stopped at 200 rows + "(+51 more)"."""
+    f = tmp_path / "many.py"
+    f.write_text("".join("alpha = %d%s" % (i, chr(10)) for i in range(250))
+                 + "alpha DISTINCT_UNIQUE_LINE" + chr(10))
+    code, out, _ = run(["--rg", RG, "alpha", str(f), "--no-collapse",
+                        "--max-tokens", "0"], capsys)
+    rows = out.splitlines()
+    assert code == 0 and len(rows) == 252
+    assert rows[-1].endswith(":251: alpha DISTINCT_UNIQUE_LINE")

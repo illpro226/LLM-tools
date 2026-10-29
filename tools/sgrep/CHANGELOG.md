@@ -1,5 +1,25 @@
 # sgrep Changelog
 
+- 2026-10-29: v0.8.0 — caps now announce what they hid.
+  **`--counts-only` dropped rows under the budget silently**; it now
+  prints the `(+N more files with M matches)` marker the other modes use.
+  **The per-file store cap (200 matches, 400 context lines) hid matches
+  and context unannounced.** Past 200, a line opening a new cluster is
+  still stored (up to 200 more), so a distinct line is no longer called
+  "similar"; matches past both caps print `(+N more not examined ...)`.
+  Context is kept for every stored match (bounded by 2*C each) instead of
+  a flat 400-line cap. `--no-collapse` lifts the store cap like `--plain`,
+  so `--no-collapse --max-tokens 0` lists every match. 6 new tests (61 total).
+- 2026-10-29: v0.7.2 — **a match in a non-UTF-8 file printed as an empty
+  line.** rg sends such lines as base64 `bytes`, and sgrep read only
+  `text`. Lines (match and context) and paths are now decoded as UTF-8
+  with replacement, so latin-1 `caf<0xE9> alpha` prints as `caf� alpha`. A non-UTF-8 path
+  used to drop its matches entirely; it now shows, lossily.
+  2 new tests (55 total).
+- 2026-10-29: v0.7.1 — **an unrunnable `--rg` / `SGREP_RG` tracebacked
+  with exit 1**, which sgrep documents as "no matches". A directory or a
+  non-executable file now gives `sgrep: cannot run ripgrep (...): <reason>`
+  and exit 2, like a missing binary. 2 new tests (53 total).
 - 2026-10-09: v0.7.0 — fixes for three known issues, each pinned by a
   test that fails on v0.6.0.
   **Piped into `sort | uniq -c`, collapsed output gave wrong counts**: a
