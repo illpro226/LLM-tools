@@ -224,10 +224,12 @@ def test_pr_budget_drops_symbols_then_rows(pr_repo, monkeypatch, capsys):
     budget = gitbrief._est(full_out.splitlines()) - 3
     out = ok(["pr", "main", "--max-tokens", str(budget)], capsys)
     assert gitbrief._est(out.splitlines()) <= budget
-    assert "changed symbols" not in out          # symbols dropped first
+    assert "changed symbols (heuristic" not in out  # dropped first
     assert "diffstat (3 files," in out
-    tiny = ok(["pr", "main", "--max-tokens", "30"], capsys)
-    assert gitbrief._est(tiny.splitlines()) <= 30
+    # The floor is constant-size; the drop announcement is its price.
+    tiny = ok(["pr", "main", "--max-tokens", "50"], capsys)
+    assert gitbrief._est(tiny.splitlines()) <= 50
+    assert "dropped for --max-tokens 50" in tiny
     assert "diffstat (3 files," in tiny          # totals never dropped
     assert "commits (3):" in tiny                # counts never dropped
 
@@ -604,3 +606,78 @@ def test_hunks_keep_a_line_holding_a_form_feed_whole(tmp_path, monkeypatch,
     monkeypatch.chdir(work)
     out = ok(["hunks"], capsys)
     assert "  -a\x0cb" in out and "  +a\x0cc" in out
+
+
+def test_max_tokens_before_a_subcommand_is_honoured(repo, monkeypatch,
+                                                    capsys):
+    # A subparser default used to overwrite the top-level value.
+    monkeypatch.chdir(repo)
+    before = ok(["--max-tokens", "1", "log", "-n", "5"], capsys)
+    after = ok(["log", "--max-tokens", "1", "-n", "5"], capsys)
+    assert "more commits elided" in before
+    assert before == after
+    assert ok(["--max-tokens", "1", "hunks"], capsys) == \
+        ok(["hunks", "--max-tokens", "1"], capsys)
+    # both given: the one after the subcommand wins
+    assert ok(["--max-tokens", "1", "log", "--max-tokens", "0", "-n", "5"],
+              capsys) == ok(["log", "-n", "5"], capsys)
+
+
+def test_pr_budget_announces_what_it_dropped(pr_repo, monkeypatch, capsys):
+    # The symbol section and file list used to vanish without a word.
+    monkeypatch.chdir(pr_repo)
+    full_out = ok(["pr", "main"], capsys)
+    budget = gitbrief._est(full_out.splitlines()) - 3
+    out = ok(["pr", "main", "--max-tokens", str(budget)], capsys)
+    assert gitbrief._est(out.splitlines()) <= budget
+    assert ("(changed symbols (2 files) dropped for --max-tokens %d)"
+            % budget) in out
+    lean = ok(["pr", "main", "--max-tokens", "60"], capsys)
+    assert gitbrief._est(lean.splitlines()) <= 60
+    assert "per-file list (3 files)" in lean
+    assert "dropped for --max-tokens 60" in lean
+
+
+def test_pr_wide_branch_announces_dropped_symbols_and_files(
+        tmp_path, monkeypatch, capsys):
+    # The original repro shape: every file gains a def, too many files
+    # for the default budget to list.
+    from conftest import write
+    work = _plain_repo(tmp_path)
+    for i in range(600):
+        write(work, "pkg/mod_%03d.py" % i, "def f():\n    pass\n")
+    g(work, "add", "-A")
+    g(work, "commit", "-q", "-m", "base")
+    g(work, "checkout", "-q", "-b", "feature")
+    for i in range(600):
+        write(work, "pkg/mod_%03d.py" % i,
+              "def f():\n    return 1\n\n\ndef g():\n    pass\n")
+    g(work, "commit", "-q", "-am", "touch all")
+    monkeypatch.chdir(work)
+    out = ok(["pr", "main"], capsys)
+    assert gitbrief._est(out.splitlines()) <= gitbrief.DEFAULT_MAX_TOKENS
+    assert "diffstat (600 files," in out
+    assert ("(per-file list (600 files), changed symbols (600 files) "
+            "dropped for --max-tokens %d)" % gitbrief.DEFAULT_MAX_TOKENS) in out
+
+
+@pytest.mark.parametrize("spec", ["HEAD~1..HEAD", "HEAD..HEAD~1",
+                                  "HEAD~1...HEAD", "HEAD^@"])
+def test_show_range_is_named_as_a_range(tmp_path, monkeypatch, capsys,
+                                        spec):
+    # rev-parse --verify exits 1 for a range yet prints both ends; that
+    # used to reach git log as one revision and fail with a cut-off error.
+    from conftest import commit_file
+    work = _plain_repo(tmp_path)
+    commit_file(work, "b.txt", "bee\n", "second")
+    monkeypatch.chdir(work)
+    code, out, err = run(["show", spec], capsys)
+    assert code == 2 and out == ""
+    assert "is a range; show takes one commit, not a range" in err
+
+
+def test_pr_range_base_is_named_as_a_range(pr_repo, monkeypatch, capsys):
+    monkeypatch.chdir(pr_repo)
+    code, out, err = run(["pr", "main..HEAD"], capsys)
+    assert code == 2
+    assert "is a range; pr takes one base revision" in err

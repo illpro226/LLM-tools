@@ -1,9 +1,9 @@
 # ISS — gitbrief ignores `--max-tokens` placed before a subcommand
 
-Status: open
+Status: resolved
 Severity: bug
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -45,3 +45,5 @@ calls.)
 ## What changed
 
 Nothing yet. Filed from the gitbrief/codediff audit (2026-10-29).
+
+Resolved: the subcommands' copy of `--max-tokens` has no default, so a top-level value survives; gitbrief v0.4.2

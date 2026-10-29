@@ -1,5 +1,24 @@
 # gitbrief Changelog
 
+- 2026-10-29: v0.4.4 — **`show A..B` failed with a cut-off git error.**
+  `rev-parse --verify` exits 1 on a range but still prints both ends, and
+  only stdout was checked, so the two-line string reached `git log` as one
+  revision. `show` and `pr` now say `X is a range; show takes one commit,
+  not a range` (exit 2) for `A..B`, `A...B`, `X^@`, `X^!`, `X^-`.
+  5 new tests (56 total).
+- 2026-10-29: v0.4.3 — **`pr` dropped its symbol list and file list
+  without a word** under the budget, so a missing "changed symbols"
+  section read as "none found". Each cut now adds one line, e.g.
+  `(2 commit lines, per-file list (6 files), changed symbols (1 file)
+  dropped for --max-tokens 50)`. `log`'s elision note now names the cap
+  value too. The `pr` floor is ~50 tokens with the note. 2 new tests
+  (51 total).
+- 2026-10-29: v0.4.2 — **`--max-tokens` before a subcommand was ignored.**
+  `gitbrief --max-tokens 20 log -n 30` printed the whole log: each
+  subparser's own default (2000) overwrote the top-level value. The
+  subcommands' copy of the flag now has no default, so either position
+  applies; after the subcommand wins if both are given. 1 new test
+  (49 total).
 - 2026-10-09: v0.4.1 — **a form feed split a diff line in two.** Diff
   output and `pr`'s JS/TS sources were split with `str.splitlines()`,
   which also breaks on `\f` and U+2028: `-a<FF>b` printed as `-a` and

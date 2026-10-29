@@ -27,7 +27,7 @@ import re
 import subprocess
 import sys
 
-__version__ = "0.4.1"
+__version__ = "0.4.4"
 
 # ADR-006: the token cap is on by default. `hunks` on a large working diff
 # is exactly the call that floods a context window, and it is never the
@@ -464,6 +464,26 @@ def _files_view(files, head, budget):
                 lambda: render(2), lambda: render(3), floor], budget)
 
 
+_RANGE_MARKS = ("..", "^@", "^!", "^-")
+
+
+def _resolve_commit(name, what):
+    """The full SHA `name` names, or None. A range is an error, not a
+    commit: `rev-parse --verify` exits 1 on one but still prints both
+    ends, and that two-line string used to reach `git log` as one rev."""
+    out = _git("rev-parse", "--verify", "-q", name + "^{commit}",
+               ok_codes=(0, 1)).split()
+    if len(out) == 1 and not out[0].startswith("^")             and not any(m in name for m in _RANGE_MARKS):
+        return out[0]
+    if any(m in name for m in _RANGE_MARKS) or len(out) > 1:
+        try:   # resolves as a rev spec: a range (even HEAD^@ of one parent)
+            _git("rev-parse", name)
+        except GitbriefError:
+            return None
+        raise GitbriefError("%s is a range; %s, not a range" % (name, what))
+    return None
+
+
 def view_show(path, budget):
     """The diff of one file against HEAD, or, when `path` names no file but
     does name a commit, that commit's hunks.
@@ -481,8 +501,7 @@ def view_show(path, budget):
                                 "tracked files (read it with xread)" % path)
         if os.path.exists(path) or _git("ls-files", "--", path).strip():
             return ["no changes in %s" % path]
-        rev = _git("rev-parse", "--verify", "-q", path + "^{commit}",
-                   ok_codes=(0, 1)).strip()
+        rev = _resolve_commit(path, "show takes one commit")
         if rev:
             return view_commit(rev, budget)
         raise GitbriefError("%s: no such file in the repo or working tree, "
@@ -524,8 +543,8 @@ def view_log(n, grep, author, budget):
     def render(k):
         lines = commits[:k]
         if k < len(commits):
-            lines.append("(… %d more commits elided for --max-tokens)"
-                         % (len(commits) - k))
+            lines.append("(… %d more commits elided for --max-tokens %d)"
+                         % (len(commits) - k, budget))
         return lines
 
     levels = [lambda k=k: render(k)
@@ -785,8 +804,7 @@ def changed_symbols(base, paths):
 
 
 def view_pr(base, budget):
-    if not _git("rev-parse", "--verify", "-q", base,
-                ok_codes=(0, 1)).strip():
+    if not _resolve_commit(base, "pr takes one base revision"):
         raise GitbriefError("unknown base revision: %s" % base)
     merge_base = _git("merge-base", base, "HEAD").strip()
     stats = _numstat(merge_base, "HEAD")
@@ -831,6 +849,23 @@ def view_pr(base, budget):
         elif with_symbols and stats:
             lines += ["", "changed symbols: none detected "
                           "(python/js-ts top-level only)"]
+        # INVARIANTS: degradation is announced. A missing symbol section
+        # read as "none found" when the budget had dropped it.
+        dropped = []
+        if n_commits < len(commits):        # not the 1000-listing cap
+            k = len(commits) - n_commits
+            dropped.append("%d commit line%s" % (k, "" if k == 1 else "s"))
+        if stats and not per_file:
+            dropped.append("per-file list (%d file%s)"
+                           % (len(stats), "" if len(stats) == 1 else "s"))
+        if not with_symbols and symbols:
+            dropped.append("changed symbols (%d file%s)"
+                           % (len(symbols), "" if len(symbols) == 1 else "s"))
+        elif not with_symbols and stats:
+            dropped.append("changed-symbols section")
+        if dropped:
+            lines += ["", "(%s dropped for --max-tokens %d)"
+                      % (", ".join(dropped), budget)]
         return lines
 
     n = len(commits)
@@ -849,14 +884,20 @@ def main(argv=None):
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     except (AttributeError, ValueError):
         pass
+    budget_help = ("cap output at roughly N tokens (bytes/4) "
+                   "(default: %d, 0 = unbounded)" % DEFAULT_MAX_TOKENS)
+    top = argparse.ArgumentParser(add_help=False)
+    top.add_argument("--max-tokens", type=int, metavar="N",
+                     default=DEFAULT_MAX_TOKENS, help=budget_help)
+    # The subcommands' copy has no default: argparse writes a subparser's
+    # defaults over the namespace, so a default here silently replaced a
+    # --max-tokens given before the subcommand. Either position works;
+    # after the subcommand wins if both are given.
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--max-tokens", type=int, metavar="N",
-                        default=DEFAULT_MAX_TOKENS,
-                        help="cap output at roughly N tokens (bytes/4) "
-                             "(default: %d, 0 = unbounded)"
-                             % DEFAULT_MAX_TOKENS)
+                        default=argparse.SUPPRESS, help=budget_help)
     parser = argparse.ArgumentParser(
-        prog="gitbrief", parents=[common],
+        prog="gitbrief", parents=[top],
         description="layered, token-cheap views of git state "
                     "(default: branch, status+diffstat, last commits)")
     parser.add_argument("--version", action="version",
