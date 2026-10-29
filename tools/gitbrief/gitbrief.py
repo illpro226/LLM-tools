@@ -27,7 +27,7 @@ import re
 import subprocess
 import sys
 
-__version__ = "0.4.3"
+__version__ = "0.4.4"
 
 # ADR-006: the token cap is on by default. `hunks` on a large working diff
 # is exactly the call that floods a context window, and it is never the
@@ -464,6 +464,26 @@ def _files_view(files, head, budget):
                 lambda: render(2), lambda: render(3), floor], budget)
 
 
+_RANGE_MARKS = ("..", "^@", "^!", "^-")
+
+
+def _resolve_commit(name, what):
+    """The full SHA `name` names, or None. A range is an error, not a
+    commit: `rev-parse --verify` exits 1 on one but still prints both
+    ends, and that two-line string used to reach `git log` as one rev."""
+    out = _git("rev-parse", "--verify", "-q", name + "^{commit}",
+               ok_codes=(0, 1)).split()
+    if len(out) == 1 and not out[0].startswith("^")             and not any(m in name for m in _RANGE_MARKS):
+        return out[0]
+    if any(m in name for m in _RANGE_MARKS) or len(out) > 1:
+        try:   # resolves as a rev spec: a range (even HEAD^@ of one parent)
+            _git("rev-parse", name)
+        except GitbriefError:
+            return None
+        raise GitbriefError("%s is a range; %s, not a range" % (name, what))
+    return None
+
+
 def view_show(path, budget):
     """The diff of one file against HEAD, or, when `path` names no file but
     does name a commit, that commit's hunks.
@@ -481,8 +501,7 @@ def view_show(path, budget):
                                 "tracked files (read it with xread)" % path)
         if os.path.exists(path) or _git("ls-files", "--", path).strip():
             return ["no changes in %s" % path]
-        rev = _git("rev-parse", "--verify", "-q", path + "^{commit}",
-                   ok_codes=(0, 1)).strip()
+        rev = _resolve_commit(path, "show takes one commit")
         if rev:
             return view_commit(rev, budget)
         raise GitbriefError("%s: no such file in the repo or working tree, "
@@ -785,8 +804,7 @@ def changed_symbols(base, paths):
 
 
 def view_pr(base, budget):
-    if not _git("rev-parse", "--verify", "-q", base,
-                ok_codes=(0, 1)).strip():
+    if not _resolve_commit(base, "pr takes one base revision"):
         raise GitbriefError("unknown base revision: %s" % base)
     merge_base = _git("merge-base", base, "HEAD").strip()
     stats = _numstat(merge_base, "HEAD")

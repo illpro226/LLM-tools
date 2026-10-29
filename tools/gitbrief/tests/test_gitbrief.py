@@ -659,3 +659,25 @@ def test_pr_wide_branch_announces_dropped_symbols_and_files(
     assert "diffstat (600 files," in out
     assert ("(per-file list (600 files), changed symbols (600 files) "
             "dropped for --max-tokens %d)" % gitbrief.DEFAULT_MAX_TOKENS) in out
+
+
+@pytest.mark.parametrize("spec", ["HEAD~1..HEAD", "HEAD..HEAD~1",
+                                  "HEAD~1...HEAD", "HEAD^@"])
+def test_show_range_is_named_as_a_range(tmp_path, monkeypatch, capsys,
+                                        spec):
+    # rev-parse --verify exits 1 for a range yet prints both ends; that
+    # used to reach git log as one revision and fail with a cut-off error.
+    from conftest import commit_file
+    work = _plain_repo(tmp_path)
+    commit_file(work, "b.txt", "bee\n", "second")
+    monkeypatch.chdir(work)
+    code, out, err = run(["show", spec], capsys)
+    assert code == 2 and out == ""
+    assert "is a range; show takes one commit, not a range" in err
+
+
+def test_pr_range_base_is_named_as_a_range(pr_repo, monkeypatch, capsys):
+    monkeypatch.chdir(pr_repo)
+    code, out, err = run(["pr", "main..HEAD"], capsys)
+    assert code == 2
+    assert "is a range; pr takes one base revision" in err

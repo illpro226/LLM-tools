@@ -1,5 +1,11 @@
 # gitbrief Changelog
 
+- 2026-10-29: v0.4.4 — **`show A..B` failed with a cut-off git error.**
+  `rev-parse --verify` exits 1 on a range but still prints both ends, and
+  only stdout was checked, so the two-line string reached `git log` as one
+  revision. `show` and `pr` now say `X is a range; show takes one commit,
+  not a range` (exit 2) for `A..B`, `A...B`, `X^@`, `X^!`, `X^-`.
+  5 new tests (56 total).
 - 2026-10-29: v0.4.3 — **`pr` dropped its symbol list and file list
   without a word** under the budget, so a missing "changed symbols"
   section read as "none found". Each cut now adds one line, e.g.

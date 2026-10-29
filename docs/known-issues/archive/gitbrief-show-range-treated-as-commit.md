@@ -1,9 +1,9 @@
 # ISS — gitbrief show accepts a range as a commit and fails with a mangled git error
 
-Status: open
+Status: resolved
 Severity: bug
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -44,3 +44,5 @@ raw git error. codediff has the same pattern
 ## What changed
 
 Nothing yet. Filed from the gitbrief/codediff audit (2026-10-29).
+
+Resolved: `_resolve_commit` rejects range specs in `show` and `pr` with "X is a range; … not a range" (exit 2); gitbrief v0.4.4
