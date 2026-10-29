@@ -586,3 +586,42 @@ def test_same_file_repeats_still_fold():
     assert "51 problems (2 distinct)" in lines[0]
     assert "src/mod0.py:0: error: thing 0  (×50 similar)" in lines
     assert "src/mod1.py:3: error: thing 3" in lines
+
+
+def test_generic_ignores_non_error_words_on_failing_run(capsys):
+    """runlite-generic-flags-non-errors-on-failing-run: four chatter lines
+    became the problems and the real `cp` failure sat in the tail."""
+    prog = ("print('Checking error-handling module ... ok')\n"
+            "print('Configured failover: enabled')\n"
+            "print('Summary: 42 passed, 0 failed, 0 errors, no warnings')\n"
+            "print('assertions enabled')\n"
+            "print(\"cp: cannot stat 'build/app.bin': No such file or "
+            "directory\")\n"
+            "raise SystemExit(1)\n")
+    code, out, _ = run(["--", sys.executable, "-c", prog], capsys)
+    assert code == 1
+    assert "no findings (see log tail)" in out.splitlines()[0]
+    assert "  cp: cannot stat 'build/app.bin': No such file or directory" \
+        in out.splitlines()
+
+
+def test_generic_still_catches_real_error_lines():
+    # runlite wraps every build: a missed error costs more than a noisy one.
+    real = ["error: linker command failed", "ERROR: build broke",
+            "src/a.c:3: error: x", "Traceback (most recent call last):",
+            "TypeError: bad operand", "java.lang.RuntimeException: boom",
+            "FAILED tests/test_x.py::test_a", "--- FAIL: TestX (0.00s)",
+            "thread 'main' panicked at src/main.rs:2:5",
+            "fatal: not a git repository", "AssertionError",
+            "Assertion `x > 0' failed.", "1 failed, 0 errors",
+            "make: *** [all] Error 2", "warning: unused variable",
+            "DeprecationWarning: old api", "error[E0425]: cannot find",
+            "2 errors generated.", "tests errored", "test failures: 3"]
+    for line in real:
+        assert runlite._errorish(line), line
+    noise = ["Checking error-handling module ... ok",
+             "Configured failover: enabled",
+             "Summary: 42 passed, 0 failed, 0 errors, no warnings",
+             "assertions enabled", "a mirror of terror"]
+    for line in noise:
+        assert not runlite._errorish(line), line

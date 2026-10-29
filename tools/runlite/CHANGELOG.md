@@ -1,5 +1,15 @@
 # runlite Changelog
 
+- 2026-10-29: v0.7.4 — the generic extractor matches error words as whole
+  words. On a failing run "error-handling module ... ok", "failover",
+  "assertions enabled" and "0 failed, 0 errors" were the problems and the
+  real `cp: cannot stat` line sat in the tail. Keywords now need a word
+  boundary, skip a `0 `/`no ` prefix (as `_WARNISH` already did), and a
+  CamelCase suffix (`TypeError`, `RuntimeException`, `UserWarning`) still
+  counts. Trade-off: a keyword fused into a longer lowercase word
+  (`errorhandler crashed`) is no longer a problem; it stays in the tail.
+  Known-issue runlite-generic-flags-non-errors-on-failing-run. 2 new tests
+  (104 total), one pinning 20 real error lines that must still match.
 - 2026-10-29: v0.7.3 — repeat folding no longer merges problems from
   different files. The shape key replaced every digit, path digits
   included, so `api/v1/views.py:10: error …` and `api/v2/views.py:10:

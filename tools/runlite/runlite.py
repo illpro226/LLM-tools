@@ -35,7 +35,7 @@ import subprocess
 import sys
 import time
 
-__version__ = "0.7.3"
+__version__ = "0.7.4"
 
 EXIT_INTERNAL = 125   # runlite's own failure, never the wrapped command's
 EXIT_NOT_FOUND = 127
@@ -403,15 +403,29 @@ def parse_next_build(log):
     return problems, (lines[-TAIL_LINES:] if problems else [])
 
 
+# Whole words only, and not after "0 " / "no ": as bare substrings these
+# flagged "failover", "error-handling", "assertions enabled" and
+# "0 failed, 0 errors" on a failing run, pushing the real cause into the
+# tail. A suffix on a CamelCase name (TypeError, RuntimeException,
+# UserWarning) still counts.
 _ERRORISH = re.compile(
-    r"error|fail|fatal|exception|traceback|panic|assert|warning", re.I)
+    r"(?<![A-Za-z])(?<!\b0 )(?<!\bno )"
+    r"(?:error(?:s|ed)?|fail(?:s|ed|ure|ures|ing)?|fatal|exceptions?"
+    r"|traceback|panic(?:s|ked)?|assert(?:ion)?|warnings?)(?![\w-])", re.I)
+# Case-sensitive: under re.I this would match "terror" and "mirror".
+_CAMEL_ERRORISH = re.compile(
+    r"[a-z0-9](?:Error|Exception|Failure|Warning|Panic)s?\b")
+
+
+def _errorish(line):
+    return bool(_ERRORISH.search(line) or _CAMEL_ERRORISH.search(line))
 
 
 def parse_generic(log):
     lines = log.splitlines()
     problems = []
     for line in lines:
-        if _ERRORISH.search(line):
+        if _errorish(line):
             m = FILE_LINE.search(line)
             problems.append(_problem(line.strip(), m.group(0) if m else ""))
     return problems, lines[-TAIL_LINES:]

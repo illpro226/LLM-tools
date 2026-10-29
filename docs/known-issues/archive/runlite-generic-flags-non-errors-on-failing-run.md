@@ -49,3 +49,5 @@ boundaries and no negation guard. `_WARNISH` (line 485) already guards
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 audit.
+
+Resolved: generic keywords match as whole words, not after "0 "/"no ", with CamelCase suffixes (TypeError) still caught; a test pins 20 real error lines that must still match, runlite v0.7.4

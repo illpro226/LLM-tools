@@ -1,6 +1,6 @@
 # runlite Status
 
-Implemented (v0.7.3) and passing tests.
+Implemented (v0.7.4) and passing tests.
 
 - `runlite.py` — single-file CLI covering all PRD modes: run + distilled
   report (exit code, wall time, problems with `file:line`), `--max-tokens`
@@ -9,7 +9,8 @@ Implemented (v0.7.3) and passing tests.
   cannot be written costs the log, never the report or the exit code).
 - Extractors: pytest, go test, cargo (compile errors + test panics), tsc,
   eslint, jest/vitest, gcc/clang, next build, generic fallback
-  (error-pattern lines + last 20). Detection: command name, then log
+  (error-pattern lines + last 20; whole words, not after `0 `/`no `,
+  plus CamelCase suffixes like `TypeError`). Detection: command name, then log
   fingerprint, then generic.
 - A zero exit suppresses `FAIL`-titled findings (and says which extractor
   produced them): the exit code outranks anything pattern-matched out of
@@ -52,9 +53,9 @@ Implemented (v0.7.3) and passing tests.
 - Known limit: JVM library detection is package-prefix based (JDK, test
   runners, build tools only), so third-party framework frames read as
   project frames — deliberate, see ADR-005.
-- Tests: `tests/test_runlite.py` (53) against canned logs in
+- Tests: `tests/test_runlite.py` (55) against canned logs in
   `tests/fixtures/logs/`, `tests/test_runlite_trace.py` (49) against canned
-  traces in `tests/fixtures/traces/`; 102 total, no real toolchains needed.
+  traces in `tests/fixtures/traces/`; 104 total, no real toolchains needed.
 
 Not done / later: no packaging or PATH install story yet (run `./runlite.py`
 or symlink it); no timeout handling; no `--json` report.
