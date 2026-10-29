@@ -1,5 +1,13 @@
 # xread Changelog
 
+- 2026-10-29: v0.7.1 - **A `{` in a JS/TS regex literal swallowed the rest of
+  the file.** `const re = /\{/g;` opened an unbalanced brace, so the constant
+  spanned to EOF and every later declaration nested under it. The scanner now
+  blanks regex literals like strings: a `/` is a regex where an operand is
+  expected (line start, after `(,=:[!&|?{};+-*%~^`, or after `return`/`typeof`/
+  `case`/... keywords), ends at the next unescaped `/` outside a `[...]` class
+  plus flags, and is a division if the line has no closing `/`. 1 new test
+  (78 total) (known-issue xread-ts-regex-literal-brace-swallows-file).
 - 2026-10-21: v0.7.0 - **`--symbol` reads Rust.** `.rs` files had no parser, so
   `xread FILE.rs --symbol NAME` refused with `unsupported file type` and a 30 KB
   file could only be read in two calls (sgrep, then Read). `parse_rust` finds

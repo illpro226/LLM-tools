@@ -1,6 +1,6 @@
 # xread Status
 
-Implemented (v0.7.0) and passing tests. A call with no mode flag defaults to
+Implemented (v0.7.1) and passing tests. A call with no mode flag defaults to
 `--headings` (v0.4.1) rather than erroring.
 
 - `xread.py` — single-file CLI covering all PRD modes plus the markdown mode
@@ -13,7 +13,8 @@ Implemented (v0.7.0) and passing tests. A call with no mode flag defaults to
   Python via `ast` (exact spans, decorators + attached comments; defs and
   constants under module/class-level `if`/`try`/`with` count), JS/TS via
   a brace-tracking line scanner (heuristic: declarations must open their
-  brace on the same line; module-level `const`/`let`/`var` are
+  brace on the same line; regex literals are blanked like strings, so
+  `/\{/` opens no brace; module-level `const`/`let`/`var` are
   `constant` symbols spanning their initializer, brackets included),
   markdown via a CommonMark fence-aware heading
   scan (a fence closes only on the same character, at least as long;
@@ -33,7 +34,7 @@ Implemented (v0.7.0) and passing tests. A call with no mode flag defaults to
 - Empty results say so: a `--query` miss prints `no blocks match ...`
   and exits 1 (like sgrep); `--headings` on a file with no symbols says
   `no symbols`; `--top` below 1 is a usage error.
-- Tests: `tests/test_xread.py` (77 tests) against fixtures in
+- Tests: `tests/test_xread.py` (78 tests) against fixtures in
   `tests/fixtures/` (sample.py, sample.ts, module_consts.ts, doc.md,
   rank.md, api.md, schema.prisma, sample.rs, generated big.py).
 

@@ -35,7 +35,7 @@ import os
 import re
 import sys
 
-__version__ = "0.7.0"
+__version__ = "0.7.1"
 
 PY_EXTS = {".py", ".pyi"}
 TS_EXTS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"}
@@ -199,6 +199,48 @@ _TS_KEYWORDS = {"if", "for", "while", "switch", "catch", "return", "new",
                 "throw", "await", "yield", "super", "this"}
 
 
+# A `/` starts a regex literal, not a division, where an operand is expected:
+# at the start of the line, after an operator or opening bracket, or after a
+# keyword such as `return`. `)`, `]`, `}`, identifiers and numbers precede a
+# division. `<` and `>` are left out so JSX closing tags (`</a>`) stay code.
+_TS_REGEX_PREV = set("(,=:[!&|?{};+-*%~^")
+_TS_REGEX_KEYWORDS = re.compile(
+    r"(?:^|[^\w$])(?:return|typeof|case|do|else|in|of|void|yield|await|"
+    r"delete|throw|new)\s*$")
+
+
+def _regex_can_start(out):
+    prev = "".join(out).rstrip()
+    return (not prev or prev[-1] in _TS_REGEX_PREV
+            or bool(_TS_REGEX_KEYWORDS.search(prev)))
+
+
+def _regex_end(line, i):
+    """Index just past the regex literal (and flags) opening at line[i].
+
+    -1 when the line has no closing `/`: a regex cannot span lines, so the
+    `/` was a division after all. A `/` inside a `[...]` class does not
+    close the literal (`/[/]/`).
+    """
+    j, n, in_class = i + 1, len(line), False
+    while j < n:
+        c = line[j]
+        if c == "\\":
+            j += 2
+            continue
+        if c == "[":
+            in_class = True
+        elif c == "]":
+            in_class = False
+        elif c == "/" and not in_class:
+            j += 1
+            while j < n and (line[j].isalnum() or line[j] in "_$"):
+                j += 1
+            return j
+        j += 1
+    return -1
+
+
 def _strip_ts_noise(line, state):
     """Remove strings and comments so brace counting sees only code."""
     out = []
@@ -218,6 +260,11 @@ def _strip_ts_noise(line, state):
             state["comment"] = True
             i += 2
             continue
+        if ch == "/" and _regex_can_start(out):
+            end = _regex_end(line, i)
+            if end != -1:  # no closing `/` on the line: it was division
+                i = end
+                continue
         if ch in "'\"`":
             quote, j = ch, i + 1
             while j < n:

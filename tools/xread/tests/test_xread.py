@@ -856,3 +856,21 @@ def test_unicode_line_separator_in_a_string_does_not_shift_lines(tmp_path,
                  encoding="utf-8")
     out = ok([str(p), "--symbol", "target"], capsys).splitlines()
     assert out[1:] == ["def target():", "    return 1"]
+
+
+# ------------------------------------------------- v0.8.0 known-issue fixes
+
+def test_ts_regex_literal_brace_does_not_swallow_file(tmp_path, capsys):
+    # known-issue xread-ts-regex-literal-brace-swallows-file
+    p = tmp_path / "r1.ts"
+    p.write_text("const re = /\{/g;\nexport function a() {\n  return 1;\n}\n"
+                 "const d = x / 2; const e = y / 3;\n"
+                 "const cls = /[/{]/;\n"
+                 "function b() {\n  if (/}/.test(s)) { return 2; }\n}\n",
+                 encoding="utf-8")
+    out = ok([str(p), "--headings"], capsys).splitlines()
+    assert out == ["%s:1  constant re [1-1]" % p,
+                   "%s:2  function a [2-4]" % p,
+                   "%s:5  constant d [5-5]" % p,
+                   "%s:6  constant cls [6-6]" % p,
+                   "%s:7  function b [7-9]" % p]
