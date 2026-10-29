@@ -51,9 +51,7 @@ Implemented (v0.1.11) and passing tests.
 Not done / later: Rust/C++ extractors (Later milestone per ROADMAP.md);
 JS/TS and Go call refs never see through a receiver (`obj.method()` is
 always heuristic — no type inference); inherits/implements store the raw
-parent/interface name rather than a resolved qualname; JS/TS template
-literals spanning multiple lines aren't state-tracked (their inner braces
-can skew depth, same limitation as xread/repomap); a dotted whole-module
+parent/interface name rather than a resolved qualname; a dotted whole-module
 import (`import a.b`) still resolves only with an alias; Python ABCs
 imported from another file register as `inherits`, not `implements`
 (abstractness is only detected same-file); bare-name decorators
