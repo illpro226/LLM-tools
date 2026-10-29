@@ -863,7 +863,7 @@ def test_unicode_line_separator_in_a_string_does_not_shift_lines(tmp_path,
 def test_ts_regex_literal_brace_does_not_swallow_file(tmp_path, capsys):
     # known-issue xread-ts-regex-literal-brace-swallows-file
     p = tmp_path / "r1.ts"
-    p.write_text("const re = /\{/g;\nexport function a() {\n  return 1;\n}\n"
+    p.write_text("const re = /\\{/g;\nexport function a() {\n  return 1;\n}\n"
                  "const d = x / 2; const e = y / 3;\n"
                  "const cls = /[/{]/;\n"
                  "function b() {\n  if (/}/.test(s)) { return 2; }\n}\n",
@@ -910,3 +910,41 @@ def test_markdown_front_matter_comments_and_setext(tmp_path, capsys):
     assert out[0] == "== %s:6-21 ==" % p
     code, _, err = run([str(p), "--symbol", "not a heading"], capsys)
     assert code == 2 and "symbol not found" in err
+
+
+def test_unparseable_file_does_not_abort_multi_file_call(tmp_path, capsys):
+    # known-issue xread-one-unparseable-file-aborts-multi-file-call
+    a = tmp_path / "a.py"
+    a.write_text("def f():\n    pass\n", encoding="utf-8")
+    bad = tmp_path / "latin1.py"
+    bad.write_bytes(b"caf\xe9 = 1\ndef h():\n    pass\n")
+    code, out, err = run([str(a), str(bad), "--symbol", "f"], capsys)
+    assert code == 2
+    assert out.splitlines() == ["== %s:1-2 ==" % a, "def f():", "    pass"]
+    assert err.strip() == ("xread: %s: python parse error (line 1): "
+                           "not valid UTF-8" % bad)
+    code, out, _ = run([str(a), str(bad), "--headings"], capsys)
+    assert code == 2
+    assert out.splitlines() == [
+        "%s:1  function f [1-2]" % a,
+        "%s: python parse error (line 1): not valid UTF-8" % bad]
+    syn = tmp_path / "syn.py"
+    syn.write_text("x = 1\ndef g(:\n", encoding="utf-8")
+    code, _, err = run([str(syn), "--symbol", "g"], capsys)
+    assert code == 2
+    assert "%s: python parse error (line 2)" % syn in err
+    assert "<unknown>" not in err
+
+
+def test_one_missing_symbol_keeps_the_found_ones(tmp_path, capsys):
+    # known-issue xread-one-missing-symbol-discards-the-found-ones
+    a = tmp_path / "a.py"
+    a.write_text("def f():\n    pass\n", encoding="utf-8")
+    code, out, err = run([str(a), "--symbol", "nope", "--symbol", "f"],
+                         capsys)
+    assert code == 2
+    assert out.splitlines() == ["== %s:1-2 ==" % a, "def f():", "    pass"]
+    assert err.strip() == "xread: symbol not found: nope"
+    code, out, err = run([str(a), "--symbol", "nope"], capsys)
+    assert (code, out) == (2, "")
+    assert err.strip() == "xread: symbol not found: nope"

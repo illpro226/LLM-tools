@@ -14,7 +14,7 @@ it in advance.
 |---|---|
 | `tokq` | Uses `tiktoken` (o200k_base) if installed, else a bytes/3.7 heuristic; always states which. |
 | `runlite` | Passes the wrapped command's exit code through; 125/127 are reserved for its own failures. `trace` wraps nothing, so it uses its own: 0 distilled, 1 no recognizable trace, 125 internal. |
-| `xread` | Python via `ast`; JS/TS, Rust, markdown and Prisma via heuristic scanners, so spans can be approximate. A `--query` miss prints `no blocks match …` and exits 1, like sgrep. |
+| `xread` | Python via `ast`; JS/TS, Rust, markdown and Prisma via heuristic scanners, so spans can be approximate. A `--query` miss prints `no blocks match …` and exits 1, like sgrep. A file that does not parse or a `--symbol` that is not found exits 2, but what did resolve still prints (failures on stderr, inline for `--headings`). |
 | `sgrep` | Needs the `rg` binary at runtime (PATH, `--rg`, or `SGREP_RG`). Exits 1 on no matches, 2 on error — **including when some paths failed but others matched**: the matches still print, and the error is on stderr. As a pipe stage (`| sort | uniq -c`) use `--plain`: grep-style rows, no headers or fold markers, refused rather than truncated over budget. |
 | `repomap` | `--focus PATH` **narrows, it does not merely rank**: everything outside the focus collapses to one line. |
 | `gitbrief` | Read-only git plumbing; renames off, `--no-optional-locks`. `show` takes a FILE or a COMMIT (any branch); a name that is neither exits 2. Git discovery stops at `$HOME`, so a run outside a project cannot adopt a dotfiles repo and scan your home tree (`GITBRIEF_NO_CEILING=1` overrides). |

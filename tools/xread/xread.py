@@ -35,7 +35,7 @@ import os
 import re
 import sys
 
-__version__ = "0.7.3"
+__version__ = "0.8.0"
 
 PY_EXTS = {".py", ".pyi"}
 TS_EXTS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"}
@@ -150,7 +150,9 @@ def parse_python(source, lines):
     try:
         visit(ast.parse(source), "")
     except SyntaxError as exc:
-        raise XreadError("python parse error: %s" % exc)
+        # load() prefixes the path; ast's own "(<unknown>, line N)" named none.
+        raise XreadError("python parse error (line %s): %s"
+                         % (exc.lineno, exc.msg))
     return symbols
 
 
@@ -654,8 +656,13 @@ def parser_for(path):
     return None
 
 
-def load(paths):
-    """Return [(path, lines, symbols|None)] in argument order."""
+def load(paths, problems=None):
+    """Return [(path, lines, symbols|None)] in argument order.
+
+    With a `problems` dict, a file that does not parse gets no symbols and
+    its error is recorded under its path, so one bad file no longer ends a
+    call that the other files can answer. Without one, the error raises.
+    """
     files = []
     for path in paths:
         if os.path.isdir(path):
@@ -667,13 +674,30 @@ def load(paths):
             # utf-8-sig: identical to utf-8 without a byte-order mark, and
             # with one, ast.parse no longer fails on U+FEFF and a JS
             # declaration on line 1 no longer hides behind it.
-            with open(path, encoding="utf-8-sig", errors="replace") as fh:
-                source = fh.read()
+            with open(path, "rb") as fh:
+                data = fh.read()
         except OSError as exc:
             raise XreadError("%s: %s" % (path, exc.strerror or exc))
+        bad_utf8 = None  # line of the first undecodable byte
+        try:
+            source = data.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            bad_utf8 = data[:exc.start].count(b"\n") + 1
+            source = data.decode("utf-8-sig", errors="replace")
+        source = _NEWLINE.sub("\n", source)  # as text-mode open() did
         lines = split_lines(source)
         parse = parser_for(path)
-        symbols = parse(source, lines) if parse else None
+        try:
+            symbols = parse(source, lines) if parse else None
+        except XreadError as exc:
+            if bad_utf8 is not None:
+                # The parser saw the U+FFFD that decoding put there, not
+                # anything in the file: name the real cause instead.
+                exc = "python parse error (line %d): not valid UTF-8" % bad_utf8
+            if problems is None:
+                raise XreadError("%s: %s" % (path, exc))
+            problems[path] = str(exc)
+            symbols = []
         files.append((path, lines, symbols))
     return files
 
@@ -702,7 +726,10 @@ def _region(idx, path, start, end, score):
             "score": score}
 
 
-def resolve_symbols(files, names):
+def resolve_symbols(files, names, misses=None):
+    """Regions for every name. With a `misses` list, a name that is not
+    found (or is ambiguous) is reported there instead of raising, so one
+    typo no longer discards the names that did resolve."""
     regions = []
     for name in names:
         exact, loose = [], []
@@ -713,13 +740,18 @@ def resolve_symbols(files, names):
                 elif s["qual"].endswith("." + name) or s["name"] == name:
                     loose.append((idx, path, s))
         matches = exact or loose
+        problem = None
         if not matches:
-            raise XreadError("symbol not found: %s" % name)
-        if not exact and len(loose) > 1:
+            problem = "symbol not found: %s" % name
+        elif not exact and len(loose) > 1:
             cands = "\n".join("  %s  %s:%d" % (s["qual"], path, s["start"])
                               for idx, path, s in loose)
-            raise XreadError(
-                "ambiguous symbol %s; candidates:\n%s" % (name, cands))
+            problem = "ambiguous symbol %s; candidates:\n%s" % (name, cands)
+        if problem:
+            if misses is None:
+                raise XreadError(problem)
+            misses.append(problem)
+            continue
         for idx, path, s in matches:
             regions.append(_region(idx, path, s["start"], s["end"], 1e9))
     return regions
@@ -945,7 +977,7 @@ def _code_outline(path, symbols):
     return out
 
 
-def cmd_headings(files, max_tokens):
+def cmd_headings(files, max_tokens, problems=None):
     entries = []  # (depth, line); depth 0 is top level
     for path, lines, symbols in files:
         parse = parser_for(path)
@@ -953,6 +985,10 @@ def cmd_headings(files, max_tokens):
             raise XreadError(
                 "%s: --headings needs a file xread can parse "
                 "(python, js/ts, rust, markdown, prisma)" % path)
+        if problems and path in problems:
+            # Inline, in this file's place: the other outlines still print.
+            entries.append((0, "%s: %s" % (path, problems[path])))
+            continue
         if not symbols:
             # Empty stdout and exit 0 read as "the tool broke" as easily
             # as "the file has no outline".
@@ -1058,18 +1094,37 @@ def main(argv=None):
         sys.stderr.write("xread: no mode given, showing --headings\n")
 
     code = 0
+    # Partial failures — a file that does not parse, a --symbol that is not
+    # found — no longer discard what did resolve. Like sgrep: the results
+    # print, the failures follow on stderr (inline for --headings), exit 2.
+    problems = {}  # path -> parse error
+    notes = []     # stderr lines
     try:
-        files = load(args.paths)
+        files = load(args.paths, problems)
         if args.headings:
-            lines = cmd_headings(files, args.max_tokens)
+            lines = cmd_headings(files, args.max_tokens, problems)
+            if problems:
+                code = 2
         else:
+            # A parse error matters where symbols are the answer; --lines
+            # and --query still serve the file's text, so only say so.
+            needs_symbols = bool(args.symbol) or bool(args.lines and args.scope)
+            notes += ["%s: %s" % kv for kv in problems.items()]
+            if problems and needs_symbols:
+                code = 2
             if args.symbol:
                 unsupported = [p for p, _, s in files if s is None]
                 if unsupported:
                     raise XreadError(
                         "unsupported file type for --symbol: %s"
                         % ", ".join(unsupported))
-                regions = resolve_symbols(files, args.symbol)
+                misses = []
+                regions = resolve_symbols(files, args.symbol, misses)
+                if misses:
+                    if not regions:  # nothing to show: a plain error
+                        raise XreadError("\nxread: ".join(notes + misses))
+                    notes += misses
+                    code = 2
             elif args.lines:
                 regions = resolve_lines(files, args.lines, args.scope)
             else:
@@ -1091,6 +1146,9 @@ def main(argv=None):
         pass
     if lines:
         print("\n".join(lines))
+    sys.stdout.flush()  # results first, then what is missing from them
+    for note in notes:
+        print("xread: %s" % note, file=sys.stderr)
     return code
 
 

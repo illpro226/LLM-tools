@@ -27,3 +27,5 @@ symbol it named correctly.
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 xread/structo audit.
+
+Resolved: found symbols print, each miss follows on stderr as `xread: symbol not found: NAME`, exit 2, xread v0.8.0
