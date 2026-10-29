@@ -1,5 +1,17 @@
 # repoindex Changelog
 
+- 2026-10-29: v0.1.12 - **JS/TS and Go symbols span their body.** Every
+  JS/TS/Go symbol was stored with `line_end == line_start`, so codediff read
+  a function-body edit as "module-level code changed". JS/TS symbols now end
+  on the line where the brace depth returns to the declaration's depth
+  after opening a body, or on the first `;` at that depth if no brace opens
+  (`const f = x => x + 1;`); Go declarations end where the combined `{}`/`()`
+  depth returns to 0. The JS/TS noise stripper now also removes regex
+  literals (a `{` in `/\{/` raised the depth for good and lost every later
+  declaration); a new Go stripper drops comments, strings, runes and
+  multi-line raw strings, and a column-0 `func` inside a raw string is no
+  longer a declaration. 4 new tests (88 total) (known-issue
+  `repoindex-js-ts-go-symbol-spans-are-one-line`).
 - 2026-10-29: v0.1.11 - **A file that fails to parse is recorded, not
   silently empty.** `ExtractedFile` has a new `parse_error` field (None when
   the parse succeeded). The extractor catches `SyntaxError`, plus the
