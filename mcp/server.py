@@ -18,7 +18,7 @@ import os
 import subprocess
 import sys
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
@@ -61,7 +61,8 @@ TOOLS = [
            "sample": _I, "max_tokens": _MAX, "cwd": _CWD},
           ["file"]),
     _tool("gitbrief",
-          "Git views. No view = branch, status, diffstat, recent commits.",
+          "Git views. No view = branch, status, diffstat, recent commits. "
+          "n/grep/author: log only.",
           {"view": dict(_S, enum=["hunks", "show", "log", "pr"]),
            "args": dict(_SA, description="hunks: FILEs; show: FILE|COMMIT; "
                                          "pr: BASE"),

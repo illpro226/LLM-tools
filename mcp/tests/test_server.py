@@ -210,6 +210,19 @@ def test_cli_usage_error_is_passed_through(session):
     assert "invalid int value" in result["content"][0]["text"]
 
 
+def test_gitbrief_log_flags_only_work_with_view_log(session):
+    # n/grep/author are `gitbrief log` flags; the adapter adds no routing,
+    # so outside view "log" the CLI's own usage error comes back.
+    assert session.call("gitbrief", {"view": "log", "n": 2})["isError"] is False
+    expected, code = cli("gitbrief", "-n", "3")
+    assert code != 0
+    result = session.call("gitbrief", {"n": 3})
+    assert result["isError"] is True
+    assert result["content"][0]["text"] == expected
+    gitbrief = [t for t in server.TOOLS if t["name"] == "gitbrief"][0]
+    assert "n/grep/author: log only" in gitbrief["description"]
+
+
 def test_missing_cwd_is_a_tool_error(session, tmp_path):
     result = session.call("xread", {"files": ["a"],
                                     "cwd": str(tmp_path / "absent")})

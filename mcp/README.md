@@ -19,7 +19,7 @@ bug.
 | `xread` | `files`* (list), `symbol` (list), `lines`, `scope`, `query`, `top`, `headings`, `max_tokens` |
 | `sgrep` | `pattern`*, `paths` (list), `ignore_case`, `fixed_strings`, `word`, `type` (list), `glob` (list), `context`, `files_only`, `counts_only`, `no_collapse`, `max_tokens` |
 | `structo` | `file`*, `format`, `path`, `raw`, `select`, `sample`, `max_tokens` |
-| `gitbrief` | `view` (hunks/show/log/pr; none = summary), `args` (the view's positionals), `n`, `grep`, `author`, `max_tokens` |
+| `gitbrief` | `view` (hunks/show/log/pr; none = summary), `args` (the view's positionals), `n`/`grep`/`author` (all three log only), `max_tokens` |
 
 `*` = required. Each tool also takes an optional `cwd`. Left out: `sgrep
 --plain`/`--config`/`--rg` (they serve pipes and setup, not an agent's

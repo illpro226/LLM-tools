@@ -24,10 +24,10 @@ the suite.
   both gates run.
 - **The MCP adapter shipped** (`docs/decisions/0004`, 2026-10-29):
   `mcp/server.py` serves the core four as thin passthroughs, with schemas
-  measured at 667 tokens. It is not registered anywhere yet, and whether it
+  measured at 674 tokens. It is not registered anywhere yet, and whether it
   changes adoption is unmeasured (`mcp/STATUS.md`).
 - `python scripts/test_all.py` runs every suite in parallel and states the
-  result in one screen: nine tools plus `mcp/`, 586 tests, 2026-10-29 (two
+  result in one screen: nine tools plus `mcp/`, 587 tests, 2026-10-29 (two
   suites fail only when run from a worktree; see
   `docs/known-issues/budget-tests-fail-under-long-checkout-paths.md`).
 - The 2026-10-08 review's 24 known issues and 9 older ones are fixed and
