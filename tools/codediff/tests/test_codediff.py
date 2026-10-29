@@ -779,3 +779,19 @@ def test_digits_inside_identifiers_are_not_literals(old, new):
 def test_real_numeric_defaults_still_mask():
     assert codediff._mask_literals("def f(x=1, y=2.5):") == \
         codediff._mask_literals("def f(x=3, y=4.0):")
+
+
+@pytest.mark.parametrize("spec", ["HEAD^@", "HEAD^!", "HEAD^@..HEAD"])
+def test_multi_revision_spec_is_rejected(tmp_path, spec):
+    """`rev-parse --verify` exits 1 on `HEAD^@` but still prints every
+    parent, and the non-empty stdout passed as one revision."""
+    work = _tiny_repo(tmp_path, {"a.py": "x = 1\n"})
+    g(work, "checkout", "-q", "-b", "side")
+    _commit(work, {"b.py": "y = 1\n"})
+    g(work, "checkout", "-q", "main")
+    _commit(work, {"c.py": "z = 1\n"})
+    g(work, "merge", "-q", "--no-ff", "-m", "merge", "side")
+    proc = run(work, "--no-update", spec)
+    assert proc.returncode == 2, proc.stdout
+    assert "unknown revision: %s" % spec.split("..")[0] in proc.stderr
+    assert proc.stdout == ""

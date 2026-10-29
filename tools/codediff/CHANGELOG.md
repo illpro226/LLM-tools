@@ -1,5 +1,12 @@
 # codediff Changelog
 
+- 2026-10-29: v0.6.5 - **A multi-revision spec is rejected.** `HEAD^@` and
+  `HEAD^!` made `rev-parse --verify` exit 1 while still printing every
+  revision they expand to; only stdout was checked, so the run was labelled
+  "working tree vs HEAD^@" while showing `git diff <p1> <p2>`, and exited 0.
+  Each side of a target must now name exactly one revision, else exit 2 with
+  `unknown revision: … (expected one revision or A..B)`. 3 new tests (82
+  total) (known-issue codediff-multi-rev-spec-accepted-as-revision).
 - 2026-10-29: v0.6.4 - **A type-width change is a signature change.** The
   literal mask matched digits inside identifiers, so `u32` → `u64`, `int32` →
   `int64` or `Vec2` → `Vec3` compared equal and a changed `pub fn` signature

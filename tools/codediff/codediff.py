@@ -45,7 +45,7 @@ try:
 except ImportError:  # pragma: no cover - Python < 3.11
     tomllib = None
 
-__version__ = "0.6.4"
+__version__ = "0.6.5"
 
 # ADR-007: the token cap is on by default. A pre-commit summary is read
 # while the context already holds the work that produced the diff, so it
@@ -223,17 +223,31 @@ def resolve_target(target, staged):
         return "HEAD", None, "working tree vs HEAD"
     if "..." in target:
         a, b = target.split("...", 1)
-        a, b = a or "HEAD", b or "HEAD"
+        a, b = _one_rev(a or "HEAD"), _one_rev(b or "HEAD")
         base = _git("merge-base", a, b).strip()
         return base, b, "%s vs merge-base(%s, %s)" % (b, a, b)
     if ".." in target:
         a, b = target.split("..", 1)
-        a, b = a or "HEAD", b or "HEAD"
+        a, b = _one_rev(a or "HEAD"), _one_rev(b or "HEAD")
         return a, b, "%s vs %s" % (b, a)
-    if not _git("rev-parse", "--verify", "-q", target,
-                ok_codes=(0, 1)).strip():
-        raise CodediffError("unknown revision: %s" % target)
-    return target, None, "working tree vs %s" % target
+    return _one_rev(target), None, "working tree vs %s" % target
+
+
+def _one_rev(spec):
+    """`spec` itself, once git agrees it names exactly one revision.
+
+    `rev-parse --verify` exits 1 on `HEAD^@` or `HEAD^!` but still prints
+    every revision they expand to, so testing stdout alone accepted them,
+    and the label then claimed a diff against one revision that was really
+    `git diff <p1> <p2>`."""
+    try:
+        out = _git("rev-parse", "--verify", "-q", spec).split()
+    except CodediffError:
+        out = []
+    if len(out) != 1:
+        raise CodediffError("unknown revision: %s (expected one revision "
+                            "or A..B)" % spec)
+    return spec
 
 
 def changed_files(before_rev, after_rev):
