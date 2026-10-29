@@ -1,5 +1,13 @@
 # xread Changelog
 
+- 2026-10-29: v0.7.2 - **JS/TS `#private` methods and anonymous default
+  exports were invisible.** `#priv() {}` failed the method pattern (no `#`
+  allowed), and `export default function () {}` / `export default class
+  {}` had no name to capture, so neither reached the outline or `--symbol`.
+  Method and field-arrow names may now start with `#`, and an anonymous
+  default export is named `default`. `export default class extends Base`
+  is no longer misnamed `extends`. 1 new test (79 total) (known-issue
+  xread-ts-misses-private-methods-and-default-exports).
 - 2026-10-29: v0.7.1 - **A `{` in a JS/TS regex literal swallowed the rest of
   the file.** `const re = /\{/g;` opened an unbalanced brace, so the constant
   spanned to EOF and every later declaration nested under it. The scanner now

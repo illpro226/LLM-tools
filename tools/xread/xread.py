@@ -35,7 +35,7 @@ import os
 import re
 import sys
 
-__version__ = "0.7.1"
+__version__ = "0.7.2"
 
 PY_EXTS = {".py", ".pyi"}
 TS_EXTS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"}
@@ -163,7 +163,7 @@ def parse_python(source, lines):
 _TS_DECLS = (
     ("class", re.compile(
         r"^(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?"
-        r"class\s+([A-Za-z_$][\w$]*)")),
+        r"class\s+(?!(?:extends|implements)\b)([A-Za-z_$][\w$]*)")),
     ("interface", re.compile(
         r"^(?:export\s+)?(?:declare\s+)?interface\s+([A-Za-z_$][\w$]*)")),
     ("enum", re.compile(
@@ -181,6 +181,12 @@ _TS_DECLS = (
         r"\s*=\s*(?:async\s+)?function\b")),
     ("type", re.compile(
         r"^(?:export\s+)?type\s+([A-Za-z_$][\w$]*)\s*=")),
+    # Anonymous default exports: the empty group names them `default`,
+    # the name `import x from` binds and the one an agent would ask for.
+    ("function", re.compile(
+        r"^export\s+default\s+(?:async\s+)?function\s*\*?\s*()(?=[(<])")),
+    ("class", re.compile(
+        r"^export\s+default\s+(?:abstract\s+)?class()\s*(?:\{|extends\b)")),
 )
 # Module-level `const X = ...` that is not a function: a config object, a
 # lookup table, `new Set([...])`, `cache(async () => ...)`. Matched only at
@@ -190,10 +196,10 @@ _TS_CONST = re.compile(
 
 _TS_METHOD = re.compile(
     r"^(?:(?:public|private|protected|static|readonly|async|override|get|set)"
-    r"\s+|\*\s*)*([A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\s*\(")
+    r"\s+|\*\s*)*(#?[A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\s*\(")
 _TS_FIELD_FN = re.compile(
     r"^(?:(?:public|private|protected|static|readonly)\s+)*"
-    r"([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?\([^)]*\)?[^;]*=>")
+    r"(#?[A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?\([^)]*\)?[^;]*=>")
 _TS_KEYWORDS = {"if", "for", "while", "switch", "catch", "return", "new",
                 "function", "typeof", "delete", "void", "do", "else",
                 "throw", "await", "yield", "super", "this"}
@@ -326,7 +332,7 @@ def parse_ts(source, lines):
             for kind, rx in _TS_DECLS:
                 m = rx.match(code)
                 if m:
-                    decl = (kind, m.group(1))
+                    decl = (kind, m.group(1) or "default")
                     break
         if decl is None and not stack and depth == 0 and pdepth == 0:
             m = _TS_CONST.match(code)

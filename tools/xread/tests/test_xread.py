@@ -874,3 +874,23 @@ def test_ts_regex_literal_brace_does_not_swallow_file(tmp_path, capsys):
                    "%s:5  constant d [5-5]" % p,
                    "%s:6  constant cls [6-6]" % p,
                    "%s:7  function b [7-9]" % p]
+
+
+def test_ts_private_methods_and_anonymous_default_exports(tmp_path, capsys):
+    # known-issue xread-ts-misses-private-methods-and-default-exports
+    p = tmp_path / "r4.ts"
+    p.write_text("class K {\n  #priv() { return 3; }\n}\n"
+                 "export default function () {\n  return 3;\n}\n",
+                 encoding="utf-8")
+    out = ok([str(p), "--headings"], capsys).splitlines()
+    assert out == ["%s:1  class K [1-3]" % p,
+                   "%s:2    method #priv [2-2]" % p,
+                   "%s:4  function default [4-6]" % p]
+    out = ok([str(p), "--symbol", "K.#priv"], capsys).splitlines()
+    assert out == ["== %s:2-2 ==" % p, "  #priv() { return 3; }"]
+    q = tmp_path / "r5.ts"
+    q.write_text("export default class extends Base {\n  m() {\n  }\n}\n",
+                 encoding="utf-8")
+    out = ok([str(q), "--headings"], capsys).splitlines()
+    assert out == ["%s:1  class default [1-4]" % q,
+                   "%s:2    method m [2-3]" % q]
