@@ -32,7 +32,24 @@ that the output overshoots by 1–2 tokens, or the ladder drops further than
 the test expects. Not verified: how each tool's ladder accounts for the
 header. Every session-spawned worktree hits this.
 
-Unknown: whether the fix belongs in the tests (relative fixture paths or
+**repomap root cause (2026-10-29 audit, verified):** this is not only the
+header. The tests pass an absolute fixture path (`REPO` is built from the
+absolute `__file__`), and repomap prints DIR three times: in the header, as
+the tree-root line, and as a prefix on **every outline line**
+(`_file_block`: `dpath = prefix + f["rel"]`). The ladder's tree-only floor
+(depth 1, one entry per directory) still carries the header and the root
+line, so its size is O(len(DIR)). From this worktree (a 109-character
+fixture path) the floor is ~121 tokens for every budget from 1 to 110. That
+breaks `est(capped) <= budget` near 90–110 and forces the cap-1 tree in
+`test_tree_only_keeps_tree`, which elides `util.py`. From
+`tests/fixtures` with the relative path `repo`, the same `--max-tokens 110`
+run fits the tree and one outline. This is a real tool issue, not just a
+test one, filed as `repomap-dir-prefix-on-every-line-eats-budget.md`.
+Fixing it there (paths relative to DIR, DIR named once) would also make
+these tests independent of the checkout path. structo's half was not
+examined in this audit.
+
+Unknown (structo): whether the fix belongs in the tests (relative fixture paths or
 budgets offset by the header's cost) or in the tools (the header should
 count against the budget, or degrade).
 
