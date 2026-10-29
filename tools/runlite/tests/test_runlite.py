@@ -625,3 +625,18 @@ def test_generic_still_catches_real_error_lines():
              "assertions enabled", "a mirror of terror"]
     for line in noise:
         assert not runlite._errorish(line), line
+
+
+def test_usage_errors_exit_125(capsys):
+    """runlite-usage-errors-exit-2: a flag error exited 2, which a caller
+    cannot tell from a wrapped command that exited 2."""
+    for argv in (["--max-tokens", "abc", "--", sys.executable, "-c", "pass"],
+                 ["--bogus", "--", sys.executable, "-c", "pass"],
+                 ["trace", "--bogus"]):
+        try:
+            code = runlite.main(argv)
+        except SystemExit as exc:
+            code = exc.code
+        err = capsys.readouterr().err
+        assert code == 125, argv
+        assert "error:" in err and "usage:" in err

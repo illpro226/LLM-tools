@@ -35,7 +35,7 @@ import subprocess
 import sys
 import time
 
-__version__ = "0.7.4"
+__version__ = "0.7.5"
 
 EXIT_INTERNAL = 125   # runlite's own failure, never the wrapped command's
 EXIT_NOT_FOUND = 127
@@ -1292,6 +1292,15 @@ def render_traces(lang, traces, all_frames, max_tokens, input_bytes):
     return head + summaries[:k] + [more(len(summaries) - k)]
 
 
+class _Parser(argparse.ArgumentParser):
+    """argparse exits 2 on a usage error; 2 is a wrapped command's code
+    (ADR-003), so runlite's own failure uses the reserved 125."""
+
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(EXIT_INTERNAL, "%s: error: %s\n" % (self.prog, message))
+
+
 def _read_trace_input(path):
     """Return (text, bytes) or raise OSError."""
     if not path or path == "-":
@@ -1303,7 +1312,7 @@ def _read_trace_input(path):
 
 
 def main_trace(argv):
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         prog="runlite trace",
         description="distill a stack trace read from a file or stdin",
         usage="runlite trace [options] [FILE]")
@@ -1425,7 +1434,7 @@ def main(argv=None):
         return main_trace(argv[1:])
     opts, cmd = _split_argv(argv)
 
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         prog="runlite",
         description="run a command and print a failure-focused report",
         usage="runlite [options] -- CMD [ARGS...]")

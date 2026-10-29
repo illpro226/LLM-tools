@@ -1,5 +1,11 @@
 # runlite Changelog
 
+- 2026-10-29: v0.7.5 — usage errors exit 125, not argparse's 2. `runlite
+  --max-tokens abc -- …`, an unknown flag and `runlite trace --bogus` all
+  exited 2, which a caller cannot tell apart from a wrapped command that
+  exited 2 (ADR-003 reserves 125 for runlite's own failures). Both parsers
+  now override `error()`; `--help`/`--version` still exit 0. Known-issue
+  runlite-usage-errors-exit-2. 1 new test (105 total).
 - 2026-10-29: v0.7.4 — the generic extractor matches error words as whole
   words. On a failing run "error-handling module ... ok", "failover",
   "assertions enabled" and "0 failed, 0 errors" were the problems and the
