@@ -34,3 +34,5 @@ setext rules.
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 xread/structo audit.
+
+Resolved: parse_markdown skips front matter and HTML comments and reads setext headings, xread v0.7.3

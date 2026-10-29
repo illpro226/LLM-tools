@@ -894,3 +894,19 @@ def test_ts_private_methods_and_anonymous_default_exports(tmp_path, capsys):
     out = ok([str(q), "--headings"], capsys).splitlines()
     assert out == ["%s:1  class default [1-4]" % q,
                    "%s:2    method m [2-3]" % q]
+
+
+def test_markdown_front_matter_comments_and_setext(tmp_path, capsys):
+    # known-issue xread-markdown-front-matter-comments-read-as-headings
+    p = tmp_path / "fm.md"
+    p.write_text("---\ntitle: x\n# not a heading\n---\n\n"
+                 "Setext Title\n============\n\n"
+                 "<!--\n# commented heading\n-->\n\n## Real\n\n"
+                 "text\n\n---\n\nSub\n---\nbody\n", encoding="utf-8")
+    out = ok([str(p), "--headings"], capsys).splitlines()
+    assert out == ["%s:6  # Setext Title" % p, "%s:13  ## Real" % p,
+                   "%s:19  ## Sub" % p]
+    out = ok([str(p), "--symbol", "Setext Title"], capsys).splitlines()
+    assert out[0] == "== %s:6-21 ==" % p
+    code, _, err = run([str(p), "--symbol", "not a heading"], capsys)
+    assert code == 2 and "symbol not found" in err

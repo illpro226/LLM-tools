@@ -1,5 +1,13 @@
 # xread Changelog
 
+- 2026-10-29: v0.7.3 - **Markdown: `#` lines in front matter and HTML
+  comments were headings, and setext headings were not.** A YAML comment in
+  Jekyll/Hugo front matter became the file's top heading, pushing every real
+  section a level deeper. `parse_markdown` now skips a `---`/`+++` front
+  matter block that opens on line 1 and closes, skips `<!-- ... -->`
+  comments, and reads `Title` over `===`/`---` as an h1/h2 (a `---` after a
+  blank line stays a thematic break). 1 new test (80 total) (known-issue
+  xread-markdown-front-matter-comments-read-as-headings).
 - 2026-10-29: v0.7.2 - **JS/TS `#private` methods and anonymous default
   exports were invisible.** `#priv() {}` failed the method pattern (no `#`
   allowed), and `export default function () {}` / `export default class

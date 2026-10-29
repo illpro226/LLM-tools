@@ -35,7 +35,7 @@ import os
 import re
 import sys
 
-__version__ = "0.7.2"
+__version__ = "0.7.3"
 
 PY_EXTS = {".py", ".pyi"}
 TS_EXTS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"}
@@ -523,10 +523,42 @@ _MD_HEADING = re.compile(r"^(#{1,6})\s+(.+?)(?:\s+#+)?\s*$")
 _MD_FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 
 
+_MD_COMMENT_OPEN = re.compile(r"^ {0,3}<!--")
+_MD_SETEXT = re.compile(r"^ {0,3}(=+|-+)\s*$")
+# A line that cannot be the text of a setext heading: blank, indented code,
+# a list item, a quote, a table row, an HTML line, or an ATX heading.
+_MD_NOT_PARA = re.compile(r"^(?:\s*$| {4}|\t|\s*(?:[-*+>|<#]|\d+[.)])(?:\s|$))")
+
+
+def _front_matter_end(lines):
+    """Last line (1-based) of a YAML `---` / TOML `+++` front matter, or 0."""
+    if not lines or lines[0].strip() not in ("---", "+++"):
+        return 0
+    closers = ("---", "...") if lines[0].strip() == "---" else ("+++",)
+    for i, line in enumerate(lines[1:], 2):
+        if line.strip() in closers:
+            return i
+    return 0  # unclosed: a thematic break, not front matter
+
+
 def parse_markdown(source, lines):
     headings = []
     fence = None  # (char, length) of the open fence
+    # Front matter is YAML/TOML, and an HTML comment is hidden text: a `#`
+    # line in either is a comment or commented-out text, not a heading.
+    skip_to = _front_matter_end(lines)
+    in_comment = False
+    prev_para = None  # (line number, text) of a line a setext rule can underline
     for i, line in enumerate(lines, 1):
+        para, prev_para = prev_para, None
+        if i <= skip_to:
+            continue
+        if in_comment:
+            in_comment = "-->" not in line
+            continue
+        if fence is None and _MD_COMMENT_OPEN.match(line):
+            in_comment = "-->" not in line[line.find("<!--") + 4:]
+            continue
         m = _MD_FENCE.match(line)
         if m:
             run = m.group(1)
@@ -549,6 +581,19 @@ def parse_markdown(source, lines):
                              "kind": "h%d" % len(m.group(1)),
                              "level": len(m.group(1)),
                              "start": i, "end": len(lines), "top": True})
+            continue
+        # Setext: `Title` over `===` (h1) or `---` (h2). After a blank line
+        # `---` is a thematic break, which `para` being None rules out.
+        m = _MD_SETEXT.match(line)
+        if m and para:
+            name = para[1].strip()
+            level = 1 if m.group(1)[0] == "=" else 2
+            headings.append({"name": name, "qual": name, "kind": "h%d" % level,
+                             "level": level, "start": para[0],
+                             "end": len(lines), "top": True})
+            continue
+        if not _MD_NOT_PARA.match(line):
+            prev_para = (i, line)
     for idx, h in enumerate(headings):  # section ends before the next
         for nxt in headings[idx + 1:]:  # heading at the same level or higher
             if nxt["level"] <= h["level"]:
