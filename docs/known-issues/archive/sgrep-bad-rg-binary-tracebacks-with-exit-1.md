@@ -1,8 +1,8 @@
 # ISS — sgrep tracebacks with exit 1 ("no matches") when --rg / SGREP_RG is not an executable
 
-Status: open
+Status: resolved
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 Severity: bug
 
 ## What broke
@@ -38,3 +38,5 @@ escape `main`'s `except SgrepError`. An uncaught exception exits with 1.
 ## What changed
 
 Nothing yet. Filed from the 2026-10-29 sgrep/repomap audit.
+
+Resolved: run_rg catches OSError around Popen and reports `cannot run ripgrep (...): <reason>` with exit 2, sgrep v0.7.1

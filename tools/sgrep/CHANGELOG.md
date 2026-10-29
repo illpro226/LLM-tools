@@ -1,5 +1,9 @@
 # sgrep Changelog
 
+- 2026-10-29: v0.7.1 — **an unrunnable `--rg` / `SGREP_RG` tracebacked
+  with exit 1**, which sgrep documents as "no matches". A directory or a
+  non-executable file now gives `sgrep: cannot run ripgrep (...): <reason>`
+  and exit 2, like a missing binary. 2 new tests (53 total).
 - 2026-10-09: v0.7.0 — fixes for three known issues, each pinned by a
   test that fails on v0.6.0.
   **Piped into `sort | uniq -c`, collapsed output gave wrong counts**: a

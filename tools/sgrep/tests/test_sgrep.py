@@ -713,3 +713,18 @@ def test_output_lines_end_in_lf_on_every_platform():
                            "needle", TREE], capture_output=True)
     assert proc.returncode == 0
     assert b"\r" not in proc.stdout and proc.stdout.count(b"\n") >= 2
+
+
+@pytest.mark.parametrize("kind", ["dir", "file"])
+def test_unrunnable_rg_is_clean_exit_2(tmp_path, capsys, kind):
+    """A directory or non-executable file as --rg tracebacked with exit 1,
+    which callers read as "no matches"."""
+    if kind == "dir":
+        bad = tmp_path
+    else:
+        bad = tmp_path / "a.py"
+        bad.write_text("alpha\n")
+    code, out, err = run(["--rg", str(bad), "alpha", str(tmp_path)], capsys)
+    assert code == 2 and out == ""
+    assert err.startswith("sgrep: cannot run ripgrep (")
+    assert "Traceback" not in err and len(err.strip().splitlines()) == 1

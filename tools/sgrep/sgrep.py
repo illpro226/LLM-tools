@@ -28,7 +28,7 @@ import subprocess
 import sys
 import threading
 
-__version__ = "0.7.0"
+__version__ = "0.7.1"
 
 SHOW_ALL_LIMIT = 5    # files with <= this many matching lines show them all
 REPRESENTATIVES = 3   # distinct lines shown when a file exceeds the limit
@@ -179,6 +179,12 @@ def run_rg(rg_bin, argv_tail, store_all=False):
             "winget install BurntSushi.ripgrep.MSVC / apt install ripgrep / "
             "brew install ripgrep — or point --rg / SGREP_RG at the binary"
             % rg_bin)
+    except OSError as exc:
+        # A directory or a non-executable file: PermissionError / WinError
+        # 193. Uncaught, it tracebacked with exit 1, which reads as "no
+        # matches" to any caller branching on the exit code.
+        raise SgrepError("cannot run ripgrep (%r): %s"
+                         % (rg_bin, exc.strerror or exc))
     # Drain stderr while stdout streams. Read only after stdout hit EOF, a
     # stderr pipe holding more than one buffer's worth (rg writes a line per
     # unreadable path) blocks rg mid-write, and both processes wait forever:

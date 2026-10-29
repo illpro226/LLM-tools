@@ -1,6 +1,6 @@
 # sgrep Status
 
-Implemented (v0.7.0) and passing tests.
+Implemented (v0.7.1) and passing tests.
 
 - `sgrep.py` — single-file CLI covering all PRD modes: condensed ranked
   digest, `--files-only`, `--counts-only`, `--no-collapse`, `--plain`
@@ -11,7 +11,7 @@ Implemented (v0.7.0) and passing tests.
   context lines → matches per file → files shown, converging to counts).
 - Wraps `rg --json --sort path` (ADR-001); binary resolved from PATH,
   `--rg`, or `SGREP_RG`. Missing binary is a clear install-hint error
-  (exit 2); no matches exits 1 like grep.
+  (exit 2), and so is one that cannot be executed; no matches exits 1 like grep.
 - Dedupe (ADR-002): matches cluster by normalized text (whitespace
   collapsed, digit runs → 0); >5 matching lines shows one representative
   per cluster plus `(+N more similar)` (v0.6.0; was a fixed 3). `--no-collapse` turns clustering off for
@@ -39,7 +39,7 @@ Implemented (v0.7.0) and passing tests.
 - The file-count budget rung is a binary search, so a 20,000-file search
   fits the default budget in ~3 s rather than ~8 minutes; `--files-only`
   announces files the budget cut with the digest's `(+N more files …)`.
-- Tests: `tests/test_sgrep.py` (51 tests) — parser/dedupe/rank/budget
+- Tests: `tests/test_sgrep.py` (53 tests) — parser/dedupe/rank/budget
   against canned `rg --json` streams in `tests/fixtures/rg-output/`;
   15 end-to-end tests run against real ripgrep and skip when absent.
 
