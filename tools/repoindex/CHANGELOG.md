@@ -1,5 +1,12 @@
 # repoindex Changelog
 
+- 2026-10-29: v0.1.13 - **`sql` output carries no padding waste.** Columns
+  were padded to their widest whole value, so a multi-line cell
+  (`select sql from sqlite_master`) padded every line out to its full length:
+  ~65% of the output was spaces (6022 -> 2423 bytes on this repo's index).
+  Cells are now split into lines and measured per line, the last column is
+  never padded, and no line has trailing whitespace. 1 new test (89 total)
+  (known-issue `repoindex-sql-output-padded-with-whitespace`).
 - 2026-10-29: v0.1.12 - **JS/TS and Go symbols span their body.** Every
   JS/TS/Go symbol was stored with `line_end == line_start`, so codediff read
   a function-body edit as "module-level code changed". JS/TS symbols now end

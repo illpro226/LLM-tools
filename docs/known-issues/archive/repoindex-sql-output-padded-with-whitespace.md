@@ -34,3 +34,5 @@ every cell is `ljust`-padded, the last column included.
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 audit.
+
+Resolved: cells split into lines and measured per line, last column unpadded, every line rstripped; the sqlite_master repro went from 6022 to 2423 bytes with no trailing whitespace, repoindex v0.1.13

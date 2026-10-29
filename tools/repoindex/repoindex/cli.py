@@ -335,19 +335,24 @@ def sql(root, query):
 def _print_table(cols, rows):
     if not cols:
         return
-    str_rows = [["" if v is None else str(v) for v in row] for row in rows]
+    # Cells are split into lines and measured per line: a multi-line value
+    # (sqlite_master.sql) used to set its column's width to its whole length
+    # and pad every line out to it. The last column is never padded.
+    str_rows = [[("" if v is None else str(v)).splitlines() or [""]
+                 for v in row] for row in rows]
     widths = [len(c) for c in cols]
     for row in str_rows:
-        for i, v in enumerate(row):
-            widths[i] = max(widths[i], len(v))
+        for i, cell in enumerate(row[:-1]):
+            widths[i] = max([widths[i]] + [len(ln) for ln in cell])
 
     def fmt(vals):
-        return "  ".join(v.ljust(widths[i]) for i, v in enumerate(vals))
+        return "  ".join(v.ljust(widths[i]) for i, v in enumerate(vals)).rstrip()
 
     print(fmt(cols))
-    print(fmt(["-" * w for w in widths]))
+    print(fmt(["-" * w for w in widths[:-1]] + ["-" * len(cols[-1])]))
     for row in str_rows:
-        print(fmt(row))
+        for k in range(max(len(cell) for cell in row)):
+            print(fmt([cell[k] if k < len(cell) else "" for cell in row]))
 
 
 def _pin_utf8():

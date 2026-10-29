@@ -1,6 +1,6 @@
 # repoindex Status
 
-Implemented (v0.1.12) and passing tests.
+Implemented (v0.1.13) and passing tests.
 
 - `repoindex/` — importable package: `extract.py` (pure, filesystem-free
   `extract(path, source, lang=None) -> ExtractedFile`, ADR-006), `resolve.py`
@@ -32,7 +32,8 @@ Implemented (v0.1.12) and passing tests.
   re-parsed) to feed the repo-wide resolve/test-seed/Go-implements passes;
   everything commits in one transaction.
 - `sql` is read-only (`mode=ro` on a percent-quoted URI + a
-  write-statement pre-check); `status` reports freshness and per-language
+  write-statement pre-check) and prints an aligned table with no trailing
+  whitespace (multi-line cells are measured per line); `status` reports freshness and per-language
   file/symbol counts.
 - Discovery prunes `.gitignore`d directories (not just matching files),
   tolerates a non-utf-8 or BOM'd `.gitignore`, and reads sources as
@@ -43,7 +44,7 @@ Implemented (v0.1.12) and passing tests.
   closing brace, or the `;` of a brace-less declaration), from brace
   counting over code with strings, comments, template literals, regex
   literals (JS) and runes/raw strings (Go) removed.
-- Tests: `tests/test_repoindex.py` (88 tests) against a shared fixture repo
+- Tests: `tests/test_repoindex.py` (89 tests) against a shared fixture repo
   (`tests/fixtures/repo/`) covering every relationship kind — a call cycle,
   an import cycle (`py/cyc_a.py` <-> `py/cyc_b.py`, added for `rq findcycles`),
   a dynamic/getattr call, an ambiguous bare name, reads/writes, a resolvable

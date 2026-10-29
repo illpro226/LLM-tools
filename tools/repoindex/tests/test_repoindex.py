@@ -386,6 +386,20 @@ def test_sql_select_column_aligned(repo, capsys):
     assert "py/mathutil.py" in lines[2]
 
 
+def test_sql_output_has_no_padding_waste(repo, capsys):
+    """Each column was padded to its widest whole value: a multi-line
+    sqlite_master.sql made ~65% of the output trailing spaces (known-issue
+    repoindex-sql-output-padded-with-whitespace)."""
+    cli.build(str(repo))
+    capsys.readouterr()
+    assert cli.sql(str(repo), "SELECT name, sql FROM sqlite_master") == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines and not [ln for ln in lines if ln != ln.rstrip()]
+    longest_sql_line = max(len(ln) for ln in lines[2:])
+    assert len(lines[1]) < 60 and longest_sql_line < 120
+    assert any(ln.startswith(" ") and "path TEXT" in ln for ln in lines)
+
+
 @pytest.mark.parametrize("stmt", [
     "DELETE FROM files",
     "UPDATE files SET path='x'",
