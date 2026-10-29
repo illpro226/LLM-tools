@@ -1,5 +1,16 @@
 # repoindex Changelog
 
+- 2026-10-29: v0.1.11 - **A file that fails to parse is recorded, not
+  silently empty.** `ExtractedFile` has a new `parse_error` field (None when
+  the parse succeeded). The extractor catches `SyntaxError`, plus the
+  `RecursionError`, `MemoryError` and `ValueError` that deep nesting or NUL bytes raise,
+  and a new `parse_errors(file, error)` table records each one. `build`,
+  `update` and `status` print `N file(s) could not be parsed`.
+  **Migration (ADR-001):** additive only. An older index gains the empty
+  table on its next `update`, but unchanged files are not re-parsed then, so
+  run `build` to backfill. Until then `status` says the index predates
+  parse-error tracking. 4 new tests (84 total) (known-issue
+  repoindex-unparsable-file-indexed-silently-empty).
 - 2026-10-29: v0.1.10 - **The root is resolved, not assumed.** Without
   `--root`, repoindex uses the git toplevel (the search stops at `$HOME`, as in
   codediff and gitbrief; `GIT_CEILING_DIRECTORIES` wins if set), else the

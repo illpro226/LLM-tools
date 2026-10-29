@@ -153,6 +153,7 @@ def build(root="."):
           f"{os.path.relpath(db_path, root)}")
     if added:
         print("repoindex: added .repoindex/ to .gitignore")
+    _print_unparsed(sum(1 for f in all_files if f.parse_error))
     return 0
 
 
@@ -225,11 +226,27 @@ def _update_db(conn, root):
     dbmod.clear_refs_and_derived(conn)
     _run_repo_wide(conn, all_files, root)
     conn.commit()
+    n_unparsed = _count_parse_errors(conn)
     conn.close()
 
     print(f"repoindex: updated {len(changed)} changed, "
           f"{len(unchanged)} unchanged, {len(removed)} removed")
+    _print_unparsed(n_unparsed)
     return 0
+
+
+def _count_parse_errors(conn):
+    """None for an index built before parse errors were recorded."""
+    try:
+        return conn.execute("SELECT COUNT(*) FROM parse_errors").fetchone()[0]
+    except sqlite3.OperationalError:
+        return None
+
+
+def _print_unparsed(n, indent="repoindex: "):
+    if n:
+        print(f"{indent}{n} file(s) could not be parsed (indexed with no "
+              "symbols) -- `repoindex sql \"select * from parse_errors\"`")
 
 
 def status(root="."):
@@ -267,8 +284,12 @@ def _status_report(conn, root):
             "SELECT f.language, COUNT(*) FROM symbols s "
             "JOIN files f ON f.path = s.file GROUP BY f.language"):
         lang_symbols[lang or "unknown"] = count
+    n_unparsed = _count_parse_errors(conn)
 
     print(f"repoindex status: {'fresh' if fresh else 'stale'}")
+    _print_unparsed(n_unparsed, indent="  ")
+    if n_unparsed is None:
+        print("  index predates parse-error tracking -- run `repoindex build`")
     if stale:
         print(f"  {len(stale)} file(s) changed since last index")
     if new_on_disk:

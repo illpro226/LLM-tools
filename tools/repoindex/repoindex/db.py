@@ -94,6 +94,14 @@ CREATE TABLE IF NOT EXISTS go_iface_methods (
     FOREIGN KEY (file) REFERENCES files(path)
 );
 CREATE INDEX IF NOT EXISTS idx_go_iface_file ON go_iface_methods(file);
+
+-- Files that could not be parsed: indexed, but with no symbols/refs. Added
+-- in v0.1.11; an older index gains the (empty) table on its next update.
+CREATE TABLE IF NOT EXISTS parse_errors (
+    file TEXT PRIMARY KEY,
+    error TEXT NOT NULL,
+    FOREIGN KEY (file) REFERENCES files(path)
+);
 """
 
 
@@ -116,6 +124,7 @@ def delete_file_rows(conn, path):
     conn.execute("DELETE FROM implements WHERE file = ?", (path,))
     conn.execute("DELETE FROM tests WHERE test_file = ?", (path,))
     conn.execute("DELETE FROM go_iface_methods WHERE file = ?", (path,))
+    conn.execute("DELETE FROM parse_errors WHERE file = ?", (path,))
     conn.execute("DELETE FROM files WHERE path = ?", (path,))
 
 
@@ -128,6 +137,9 @@ def write_file_record(conn, path, language, mtime, content_hash):
 def write_extracted(conn, ef):
     """Write an ExtractedFile's symbols/imports/inherits/implements (not refs;
     refs are written repo-wide after resolution, see write_resolved_refs)."""
+    if getattr(ef, "parse_error", None):
+        conn.execute("INSERT INTO parse_errors (file, error) VALUES (?, ?)",
+                     (ef.path, ef.parse_error))
     for s in ef.symbols:
         conn.execute(
             "INSERT INTO symbols (qualname, kind, file, line_start, "

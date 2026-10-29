@@ -925,3 +925,57 @@ def test_non_git_tree_finds_nearest_existing_index(tmp_path, monkeypatch):
     monkeypatch.chdir(top / "sub")
     assert cli.main(["status"]) == 0
     assert not (top / "sub" / ".repoindex").exists()
+
+
+# ---------------------------------------------------------- parse failures
+
+def _unparsable_repo(tmp_path):
+    (tmp_path / "broken.py").write_text("def ok(:\n  pass\n")
+    (tmp_path / "deep.py").write_text(
+        "x = " + "(" * 5000 + "1" + ")" * 5000 + "\n")
+    (tmp_path / "ok.py").write_text("def f():\n    return 1\n")
+    return tmp_path
+
+
+def test_extract_records_parse_error():
+    ef = extract.extract("b.py", "def ok(:\n  pass\n")
+    assert ef.symbols == [] and ef.parse_error.startswith("SyntaxError: line 1")
+    assert extract.extract("g.py", "def g():\n    pass\n").parse_error is None
+
+
+def test_unparsable_files_are_recorded_and_reported(tmp_path, capsys):
+    repo = _unparsable_repo(tmp_path)
+    cli.build(str(repo))
+    assert "2 file(s) could not be parsed" in capsys.readouterr().out
+    conn = _connect(repo)
+    assert sorted(r[0] for r in _rows(conn, "SELECT file FROM parse_errors")) \
+        == ["broken.py", "deep.py"]
+    conn.close()
+    cli.status(str(repo))
+    assert "2 file(s) could not be parsed" in capsys.readouterr().out
+
+
+def test_update_clears_parse_error_once_file_is_fixed(tmp_path, capsys):
+    repo = _unparsable_repo(tmp_path)
+    cli.build(str(repo))
+    broken = repo / "broken.py"
+    broken.write_text("def ok():\n    pass\n")
+    _touch(broken)
+    capsys.readouterr()
+    cli.update(str(repo))
+    assert "1 file(s) could not be parsed" in capsys.readouterr().out
+    conn = _connect(repo)
+    assert _rows(conn, "SELECT file FROM parse_errors") == [("deep.py",)]
+    assert ("broken.py::ok",) in _rows(conn, "SELECT qualname FROM symbols")
+    conn.close()
+
+
+def test_status_on_index_without_parse_errors_table(repo, capsys):
+    cli.build(str(repo))
+    conn = _connect(repo)
+    conn.execute("DROP TABLE parse_errors")
+    conn.commit()
+    conn.close()
+    capsys.readouterr()
+    assert cli.status(str(repo)) == 0
+    assert "predates parse-error tracking" in capsys.readouterr().out

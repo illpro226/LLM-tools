@@ -91,6 +91,10 @@ class ExtractedFile:
     # real (if name-only) structural-satisfaction check instead of a vacuous
     # same-directory match.
     extra: dict = field(default_factory=dict)
+    # Why the file could not be parsed (None when it was). A file that fails
+    # to parse has no symbols, and without this that read as "no symbols
+    # here" (ADR-003: uncertainty is stored, not hidden).
+    parse_error: str | None = None
 
 
 def extract(path, source, lang=None):
@@ -314,12 +318,18 @@ class _PyVisitor(ast.NodeVisitor):
 
 
 def _extract_python(path, source):
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        return ExtractedFile(path=path, language="python")
     visitor = _PyVisitor(path)
-    visitor.visit(tree)
+    try:
+        visitor.visit(ast.parse(source))
+    except SyntaxError as e:
+        return ExtractedFile(path=path, language="python",
+                             parse_error=f"SyntaxError: line {e.lineno}: "
+                                         f"{e.msg}")
+    # Deep nesting overflows the parser or the visitor; a NUL byte is a
+    # ValueError on older Pythons.
+    except (RecursionError, MemoryError, ValueError) as e:
+        return ExtractedFile(path=path, language="python",
+                             parse_error=f"{type(e).__name__}: {e}")
     return ExtractedFile(
         path=path, language="python", symbols=visitor.symbols,
         refs=visitor.refs, imports=visitor.imports,
