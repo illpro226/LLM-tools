@@ -1,8 +1,8 @@
 # ISS — a `{` inside a JS/TS regex literal hides every later top-level symbol
 
-Status: open
+Status: resolved
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 Severity: papercut (heuristic scanner; not among the misses listed in ADR-004)
 
 ## What broke
@@ -35,3 +35,5 @@ of the file silently, not one item.
 ## What changed
 
 Nothing yet. Filed from the 2026-10-29 sgrep/repomap audit.
+
+Resolved: the JS/TS scanner strips same-line regex literals after an operator, opening punctuation, a keyword or line start (C unchanged); pinned by test_ts_regex_literal_brace_does_not_hide_later_symbols, repomap v0.6.3. xread has its own copy of the scanner.

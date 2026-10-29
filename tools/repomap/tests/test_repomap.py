@@ -562,3 +562,25 @@ def test_focus_outside_dir_is_an_error(tmp_path, capsys):
     code, _, err = run([os.path.join(root, "in"), "--focus",
                         os.path.join(root, "out")], capsys)
     assert code == 2 and "outside" in err
+
+
+def test_ts_regex_literal_brace_does_not_hide_later_symbols(tmp_path, capsys):
+    # The `{` inside `/[{]/` was counted as code: depth stayed 1 and every
+    # later top-level declaration was lost.
+    root = _mini(tmp_path, {"t.ts": "export function first() {}\n"
+                                    "const r = /[{]/;\n"
+                                    "const s = text.replace(/\{/g, '');\n"
+                                    "export function third() {}\n"
+                                    "const half = total / 2 / 3;\n"
+                                    "export function fourth() {}\n"})
+    out = run([root, "--max-tokens", "0"], capsys)[1]
+    for name in ("first", "third", "fourth"):
+        assert "function %s()" % name in out, out
+
+
+def test_c_scanner_keeps_division_braces(tmp_path, capsys):
+    # Regex literals are a JS/TS rule; C's scanner is unchanged.
+    root = _mini(tmp_path, {"m.c": "int f(int a) { return a / 2; }\n"
+                                   "int g(void) {\n  return 1;\n}\n"})
+    out = run([root, "--max-tokens", "0"], capsys)[1]
+    assert "m.c:1" in out and "m.c:2" in out

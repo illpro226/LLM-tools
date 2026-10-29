@@ -31,7 +31,7 @@ import posixpath
 import re
 import sys
 
-__version__ = "0.6.2"
+__version__ = "0.6.3"
 
 # ADR-007: the token cap is on by default. An orientation map is read at
 # the start of a task, when context is most valuable; 3000 covers a
@@ -202,6 +202,13 @@ def _strip_c_noise(line, state):
             state["comment"] = True
             i += 2
             continue
+        if ch == "/" and state.get("regex") and _regex_starts(out):
+            end = _regex_end(line, i + 1)
+            if end != -1:      # no closing slash on the line: division
+                i = end + 1
+                while i < n and (line[i].isalnum() or line[i] == "_"):
+                    i += 1     # flags
+                continue
         if ch in "'\"`":
             quote, j = ch, i + 1
             while j < n:
@@ -218,6 +225,44 @@ def _strip_c_noise(line, state):
         out.append(ch)
         i += 1
     return "".join(out)
+
+
+# JS/TS: a `/` opens a regex literal, not a division, after one of these
+# (or at the start of a line), so `/[{]/` no longer leaves a brace counted
+# open and hides every later top-level symbol. `<` and `>` are left out:
+# a JSX closing tag `</div>` is far more common than `x < /re/`.
+_REGEX_PREV_CHARS = set("(,=:[!&|?{};+-*%~^")
+_REGEX_PREV_WORDS = {"return", "typeof", "case", "do", "else", "in", "of",
+                     "yield", "await", "void", "delete", "throw", "new"}
+
+
+def _regex_starts(out):
+    prev = "".join(out).rstrip()
+    if not prev:
+        return True
+    if prev[-1] in _REGEX_PREV_CHARS:
+        return True
+    m = re.search(r"[A-Za-z_$][\w$]*$", prev)
+    return bool(m) and m.group(0) in _REGEX_PREV_WORDS
+
+
+def _regex_end(line, j):
+    """Index of the `/` closing a regex literal body starting at j, or -1.
+    A `/` inside a `[...]` class does not close it."""
+    in_class = False
+    while j < len(line):
+        c = line[j]
+        if c == "\\":
+            j += 2
+            continue
+        if c == "[":
+            in_class = True
+        elif c == "]":
+            in_class = False
+        elif c == "/" and not in_class:
+            return j
+        j += 1
+    return -1
 
 
 _TS_DECLS = (
@@ -260,7 +305,7 @@ def _template_close(line):
 def extract_ts(source, lines):
     syms = []
     depth = 0
-    state = {"comment": False, "template": False}
+    state = {"comment": False, "template": False, "regex": True}
     for i, raw in enumerate(lines, 1):
         if state["template"]:
             close = _template_close(raw)

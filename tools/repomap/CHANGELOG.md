@@ -1,5 +1,13 @@
 # repomap Changelog
 
+- 2026-10-29: v0.6.3 — **a `{` inside a JS/TS regex literal hid every
+  later top-level symbol** (`const r = /[{]/;` left depth at 1). The JS/TS
+  scanner now strips a regex literal like a string: a `/` opens one after
+  an operator or `( , = : [ ! & | ? { ;`, after `return`/`typeof`/`case`
+  and similar keywords, or at the start of a line, and only when a closing
+  `/` (outside a `[...]` class, escapes honoured) is on the same line;
+  otherwise it is division. `<` and `>` do not open one, so JSX `</div>`
+  is untouched. The C/C++ scanner is unchanged. 2 new tests (44 total).
 - 2026-10-29: v0.6.2 — **`--focus` with an absolute path, or in another
   case on Windows, matched nothing**: it passed the existence check, then
   every file, the focused one included, collapsed to a count, exit 0. The

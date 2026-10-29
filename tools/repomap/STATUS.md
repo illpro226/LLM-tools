@@ -1,6 +1,6 @@
 # repomap Status
 
-Implemented (v0.6.2) and passing tests.
+Implemented (v0.6.3) and passing tests.
 
 - `repomap.py` — single-file, stdlib-only CLI covering the PRD surface:
   DIR named once in the header, every path below relative to it
@@ -21,7 +21,10 @@ Implemented (v0.6.2) and passing tests.
   via a generic declaration regex. Non-Python extraction is
   top-level-only and heuristic by design; Python counts defs under
   module-level `if`/`try`/`with`, and files are read as `utf-8-sig`.
-  Lines split on newlines only, so a form feed does not shift
+  The JS/TS scanner skips regex literals (a `/`
+  after an operator, `(`, `,`, `=`, a keyword such as `return`, or at the
+  start of a line, closed on the same line), so `/[{]/` no longer hides
+  later symbols. Lines split on newlines only, so a form feed does not shift
   `path:line`. Each `.gitignore` is read as `utf-8-sig` with
   replacement, so a BOM or a latin-1 byte no longer drops a rule or
   raises. `--focus` is resolved against DIR: `./x`
@@ -37,7 +40,7 @@ Implemented (v0.6.2) and passing tests.
   (ADR-005). The ranker function is the seam where it slots in.
 - `--max-tokens` defaults to 3000 rather than unbounded (docs/decisions/0005);
   `--max-tokens 0` restores unbounded output.
-- Tests: `tests/test_repomap.py` (42 tests) against the multi-language
+- Tests: `tests/test_repomap.py` (44 tests) against the multi-language
   fixture repo in `tests/fixtures/repo/` (Python, TS, Go, Rust, C, Lua
   fallback, vendored/generated/gitignored dirs).
 
