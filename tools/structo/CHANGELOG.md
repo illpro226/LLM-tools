@@ -1,5 +1,15 @@
 # structo Changelog
 
+- 2026-10-29: v0.8.2 — **YAML aliases were reported as type `alias`, and
+  `--raw` printed `*x`.** The event walker now records each anchored node
+  (as structo's own tokens) and replays it at every alias, so `b: *x` has
+  x's schema and `--path b --raw` prints x's value. `<<: *defaults` and
+  `<<: [*a, *b]` merge as `yaml.safe_load` does: explicit keys override,
+  earlier mappings in a merge list win; merged keys are listed after the
+  explicit ones. State stays bounded (ADR-001): 20,000 recorded and
+  200,000 replayed tokens per file, past which an alias falls back to the
+  pseudo-type `alias` — a 10**12-node alias bomb summarizes in 0.2 s.
+  3 new tests (113 total).
 - 2026-10-29: v0.8.1 — wide CSV/TSV and many-attribute XML honour
   `--max-tokens`. Their ladders bottomed out at every column name / every
   attribute on one line (a 3000-column CSV was ~5000 tokens at any budget);
