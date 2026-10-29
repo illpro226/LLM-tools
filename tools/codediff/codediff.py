@@ -45,7 +45,7 @@ try:
 except ImportError:  # pragma: no cover - Python < 3.11
     tomllib = None
 
-__version__ = "0.6.6"
+__version__ = "0.6.7"
 
 # ADR-007: the token cap is on by default. A pre-commit summary is read
 # while the context already holds the work that produced the diff, so it
@@ -785,9 +785,37 @@ def analyze_file(entry, before_src, after_src, extract, lang, out):
                                       ", ".join(details) if details
                                       else "body changed"), line)
 
+    unchanged = [n for n in common
+                 if _norm(_body_lines(b_lines, before[n]))
+                 == _norm(_body_lines(a_lines, after[n]))]
+    for name in _moved(unchanged, lambda n: before[n].line_start,
+                       lambda n: after[n].line_start,
+                       lambda n, p: n.startswith(p + ".")):
+        add("mechanical", "%s moved (no content change)"
+            % _display(name, after[name]), after[name].line_start)
+
     line = _module_level_change(b_lines, a_lines, ef_b, ef_a, lang)
     if line:
         add("behavior", "~ module-level code changed", line)
+
+
+def _moved(names, pos_b, pos_a, inside):
+    """Names whose order relative to the others changed, outermost only.
+
+    The longest run kept in order is the stable part; whatever falls outside
+    it moved. Pairing by name finds identical bodies on both sides, so
+    without this a reorder emitted nothing, while the header still counted
+    the file. A child of a moved parent (`Box.open` under `Box`) moved with
+    it and is not listed again."""
+    old = sorted(names, key=pos_b)
+    new = sorted(names, key=pos_a)
+    kept = set()
+    for blk in difflib.SequenceMatcher(a=old, b=new,
+                                       autojunk=False).get_matching_blocks():
+        kept.update(old[blk.a:blk.a + blk.size])
+    moved = [n for n in new if n not in kept]
+    return [n for n in moved
+            if not any(inside(n, p) for p in moved if p != n)]
 
 
 _COMMENT_START = ("#", "//", "/*", "*")
@@ -826,6 +854,25 @@ def _module_level_change(b_lines, a_lines, ef_b, ef_a, lang):
                 or outside(b_lines, i1, i2, sp_b)):
             return max(1, min(j1 + 1, len(a_lines)))
     return None
+
+
+def _never_silent(entry, out, n_before, lang):
+    """One line for a changed file that produced no entry.
+
+    A real diff that summarizes as nothing cannot be told apart from a bug,
+    and reads as "nothing to review". What is left once symbols, moves and
+    module-level code are accounted for is imports, comments and blank lines
+    (markdown: whitespace), so it is named — under Behavior for code, since
+    an import can change what runs."""
+    if sum(len(v) for v in out.values()) > n_before:
+        return
+    rec = {"path": entry["path"], "line": 1, "public": False}
+    if lang is None:
+        out["mechanical"].append(dict(rec, text="whitespace-only"))
+    else:
+        out["behavior"].append(dict(
+            rec, text="~ changed outside every analyzed symbol (imports, "
+                      "comments or blank lines)"))
 
 
 def _is_markdown(path):
@@ -956,6 +1003,16 @@ def analyze_markdown(entry, before_src, after_src, out):
             sec["line"])
     for sec in removed:
         add("- %s (section removed)" % sec["title"], sec["line"])
+    same = [i for i, (old, sec) in enumerate(pairs)
+            if old["body"] == sec["body"] and old["code"] == sec["code"]]
+    b_pos = {id(s): i for i, s in enumerate(before)}
+    a_pos = {id(s): i for i, s in enumerate(after)}
+    for i in _moved(same, lambda i: b_pos[id(pairs[i][0])],
+                    lambda i: a_pos[id(pairs[i][1])],
+                    lambda i, p: pairs[i][1]["group"].startswith(
+                        pairs[p][1]["group"] + "/")):
+        sec = pairs[i][1]
+        add("~ %s (section moved)" % sec["title"], sec["line"])
     for old, sec in pairs:
         body_moved = old["body"] != sec["body"]
         code_moved = old["code"] != sec["code"]
@@ -1356,14 +1413,17 @@ def main(argv=None):
             if "\0" in before_src or "\0" in after_src:
                 unanalyzed.append(entry["path"])
                 continue
+            n_before = sum(len(v) for v in out.values())
             if lang is None:
                 # Markdown gets a structural pass instead of a symbol one.
                 if _is_markdown(entry["path"]):
                     analyze_markdown(entry, before_src, after_src, out)
+                    _never_silent(entry, out, n_before, None)
                 else:
                     unanalyzed.append(entry["path"])
                 continue
             analyze_file(entry, before_src, after_src, extract, lang, out)
+            _never_silent(entry, out, n_before, lang)
         for sec in SECTION_ORDER:
             out[sec].sort(key=lambda e: (e["path"], e["line"], e["text"]))
 

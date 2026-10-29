@@ -837,3 +837,52 @@ def test_brace_end_skips_braces_in_strings_comments_and_param_types():
     assert codediff._brace_end(src, 0, 1, "typescript") == 4
     assert codediff._brace_end(src, src.index("export"), 5,
                                "typescript") == 5
+
+
+
+MOVE_PY = ("def alpha(x):\n    return x + 1\n\n\n"
+           "def beta(y):\n    return y * 2\n")
+MOVE_MD = ("# Tool\n\nIntro.\n\n## Install\n\npip install tool\n\n"
+           "## Usage\n\nRun it.\n")
+
+
+def test_moved_function_is_reported(tmp_path):
+    """Swapping two unchanged functions printed no section at all."""
+    work = _tiny_repo(tmp_path, {"lib.py": MOVE_PY})
+    alpha, beta = MOVE_PY.split("\n\n\n")
+    _commit(work, {"lib.py": beta + "\n\n\n" + alpha + "\n"})
+    doc = run_json(work, "--no-update", "HEAD~1..HEAD")
+    assert [(e["text"], e["line"]) for e in doc["mechanical"]] == [
+        ("beta() moved (no content change)", 1)]
+    assert doc["behavior"] == doc["api"] == []
+
+
+def test_moved_class_reports_the_class_not_its_methods(tmp_path):
+    cls = "class Box:\n    def open(self):\n        return 1\n"
+    work = _tiny_repo(tmp_path, {"lib.py": MOVE_PY + "\n\n" + cls})
+    _commit(work, {"lib.py": cls + "\n\n" + MOVE_PY})
+    doc = run_json(work, "--no-update", "HEAD~1..HEAD")
+    assert [e["text"] for e in doc["mechanical"]] == [
+        "Box moved (no content change)"]
+
+
+def test_moved_markdown_section_is_reported(tmp_path):
+    work = _tiny_repo(tmp_path, {"README.md": MOVE_MD})
+    head, rest = MOVE_MD.split("## Install")
+    install, usage = rest.split("## Usage")
+    _commit(work, {"README.md": head + "## Usage" + usage.rstrip("\n")
+                   + "\n\n## Install" + install.rstrip("\n") + "\n"})
+    doc = run_json(work, "--no-update", "HEAD~1..HEAD")
+    assert [e["text"] for e in doc["docs"]] == ["~ Usage (section moved)"]
+
+
+def test_changed_file_with_no_entry_still_gets_a_line(tmp_path):
+    """A real diff must never summarize as nothing: an added import that
+    nothing uses yet changes no symbol and no module-level statement."""
+    work = _tiny_repo(tmp_path, {"lib.py": MOVE_PY})
+    _commit(work, {"lib.py": "import os\n" + MOVE_PY})
+    doc = run_json(work, "--no-update", "HEAD~1..HEAD")
+    texts = [e["text"] for sec in ("api", "behavior", "docs", "removed",
+                                   "tests", "mechanical") for e in doc[sec]]
+    assert texts == ["~ changed outside every analyzed symbol (imports, "
+                     "comments or blank lines)"]

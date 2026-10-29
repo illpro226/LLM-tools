@@ -1,6 +1,6 @@
 # codediff Status
 
-Implemented (v0.6.6, 2026-10-29). Single-file CLI (`codediff.py`) with 86
+Implemented (v0.6.7, 2026-10-29). Single-file CLI (`codediff.py`) with 90
 tests in `tests/` against scripted temp repos; requires `git` and the
 sibling `repoindex` package (`repoindex.extract`). Python, JS/TS and Rust (symbols only)
 covered by fixtures; Go tracks repoindex's extractor but has no fixture

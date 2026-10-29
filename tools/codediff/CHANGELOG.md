@@ -1,5 +1,17 @@
 # codediff Changelog
 
+- 2026-10-29: v0.6.7 - **A move is reported, and a changed file never
+  summarizes as nothing.** Swapping two unchanged functions, or two unchanged
+  markdown sections, printed no section at all: pairing by name found
+  identical bodies on both sides. Symbols and sections whose order changed
+  relative to the rest (outside the longest in-order run) now report as
+  `beta() moved (no content change)` under Mechanical and `~ Usage (section
+  moved)` under Doc changes; a moved class is one line, not one per method.
+  Any changed file that still produces no entry gets one: `~ changed outside
+  every analyzed symbol (imports, comments or blank lines)` under Behavior
+  for code (an added import can change what runs), `whitespace-only` under
+  Mechanical for markdown. 4 new tests (90 total) (known-issue
+  codediff-moves-report-nothing).
 - 2026-10-29: v0.6.6 - **JS/TS/Go body edits name their symbol.** repoindex
   reports `line_end == line_start` for these languages, so a body line sat
   inside no symbol span and every function-body edit read as `module-level
