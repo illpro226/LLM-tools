@@ -1,6 +1,6 @@
 # runlite Status
 
-Implemented (v0.7.2) and passing tests.
+Implemented (v0.7.3) and passing tests.
 
 - `runlite.py` — single-file CLI covering all PRD modes: run + distilled
   report (exit code, wall time, problems with `file:line`), `--max-tokens`
@@ -20,7 +20,9 @@ Implemented (v0.7.2) and passing tests.
   Git Bash's `bash.exe` (found from `git` on PATH, never WSL's bare `bash`).
 - Repeats collapse before any budget applies: problems (and `trace`
   tracebacks) that differ only in numbers or quoted values fold into
-  the first with `(×N similar)`, and the header counts both
+  the first with `(×N similar)`, and the header counts both.
+  A file path is never a varying value: problems in different files
+  (`api/v1/…` vs `api/v2/…`) never fold together; the header counts both
   (`3000 problems (1 distinct)`). Tail lines that repeat a listed
   problem are dropped.
 - The header reports the exact size of the log the report replaced
@@ -50,9 +52,9 @@ Implemented (v0.7.2) and passing tests.
 - Known limit: JVM library detection is package-prefix based (JDK, test
   runners, build tools only), so third-party framework frames read as
   project frames — deliberate, see ADR-005.
-- Tests: `tests/test_runlite.py` (51) against canned logs in
+- Tests: `tests/test_runlite.py` (53) against canned logs in
   `tests/fixtures/logs/`, `tests/test_runlite_trace.py` (49) against canned
-  traces in `tests/fixtures/traces/`; 100 total, no real toolchains needed.
+  traces in `tests/fixtures/traces/`; 102 total, no real toolchains needed.
 
 Not done / later: no packaging or PATH install story yet (run `./runlite.py`
 or symlink it); no timeout handling; no `--json` report.

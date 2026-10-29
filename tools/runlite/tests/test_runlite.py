@@ -558,3 +558,31 @@ def test_coloured_pytest_reports_like_plain(tmp_path, capsys):
     assert "\x1b" not in colour
     assert any(l.startswith("FAIL test_a") for l in colour.splitlines())
     assert colour.splitlines()[1:] == plain.splitlines()[1:]
+
+
+def test_fold_never_merges_different_files(capsys):
+    """runlite-fold-merges-errors-from-different-files: v1/v2 folded into
+    one line and api/v2/views.py was named nowhere."""
+    prog = ("print('api/v1/views.py:10: error: name \"y\" is not defined')\n"
+            "print('api/v2/views.py:10: error: name \"y\" is not defined')\n"
+            "print('api/a.py:10: error: name \"y\" is not defined')\n"
+            "print('api/b.py:10: error: name \"y\" is not defined')\n"
+            "raise SystemExit(1)\n")
+    code, out, _ = run(["--", sys.executable, "-c", prog], capsys)
+    assert code == 1
+    assert "4 problems" in out.splitlines()[0]
+    assert "distinct" not in out.splitlines()[0]
+    for path in ("api/v1/views.py", "api/v2/views.py", "api/a.py",
+                 "api/b.py"):
+        assert path in out
+    assert "×" not in out
+
+
+def test_same_file_repeats_still_fold():
+    problems = [runlite._problem("src/mod0.py:%d: error: thing %d" % (n, n))
+                for n in range(50)]
+    problems += [runlite._problem("src/mod1.py:3: error: thing 3")]
+    lines = runlite.render(1, 0.1, "generic", problems, [], 0, "")
+    assert "51 problems (2 distinct)" in lines[0]
+    assert "src/mod0.py:0: error: thing 0  (×50 similar)" in lines
+    assert "src/mod1.py:3: error: thing 3" in lines

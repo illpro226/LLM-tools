@@ -35,7 +35,7 @@ import subprocess
 import sys
 import time
 
-__version__ = "0.7.2"
+__version__ = "0.7.3"
 
 EXIT_INTERNAL = 125   # runlite's own failure, never the wrapped command's
 EXIT_NOT_FOUND = 127
@@ -81,6 +81,18 @@ def _shape(text):
     return _VARYING.sub("#", text)
 
 
+# A file path is identity, not a varying value: shaping its digits folded
+# `api/v1/views.py` and `api/v2/views.py` into one line and the second file
+# vanished. Unquoted paths are kept; the line number after one still varies.
+_PATH_OR_VARYING = re.compile(
+    r"(?P<path>[A-Za-z0-9_.\\/-]+\.[A-Za-z][A-Za-z0-9]*)|" + _VARYING.pattern)
+
+
+def _problem_shape(text):
+    return _PATH_OR_VARYING.sub(
+        lambda m: m.group("path") or "#", text)
+
+
 def _collapse_repeats(items, key):
     """Fold items with the same key into the first, counted in "count".
 
@@ -101,8 +113,8 @@ def _collapse_repeats(items, key):
 
 
 def _problem_key(p):
-    return (_shape(p["title"]), _shape(p["ref"]),
-            tuple(_shape(d) for d in p["detail"]))
+    return (_problem_shape(p["title"]), _problem_shape(p["ref"]),
+            tuple(_problem_shape(d) for d in p["detail"]))
 
 
 def _times(item):
@@ -525,8 +537,9 @@ def render(exit_code, wall, ext_name, problems, tail, max_tokens, log_path,
     if tail and problems:
         # The generic tail is usually the last of the same noise: 20 more
         # `warning: thing N` lines under the one that already says ×3000.
-        shapes = {_shape(p["title"]) for p in problems}
-        kept_tail = [t for t in tail if _shape(t.strip()) not in shapes]
+        shapes = {_problem_shape(p["title"]) for p in problems}
+        kept_tail = [t for t in tail
+                     if _problem_shape(t.strip()) not in shapes]
         repeated = len(tail) - len(kept_tail)
         tail = kept_tail
     else:

@@ -1,5 +1,14 @@
 # runlite Changelog
 
+- 2026-10-29: v0.7.3 — repeat folding no longer merges problems from
+  different files. The shape key replaced every digit, path digits
+  included, so `api/v1/views.py:10: error …` and `api/v2/views.py:10:
+  error …` folded into one `(×2 similar)` line and v2 was named nowhere;
+  `src/mod{0..499}.py` folded 500 files into one line. Unquoted paths are
+  now kept verbatim in the key (the line number still varies), so repeats
+  fold per file: the 500-file run reports `20000 problems (500 distinct)`
+  and the budget ladder bounds it (8.3 KB). Known-issue
+  runlite-fold-merges-errors-from-different-files. 2 new tests (102 total).
 - 2026-10-29: v0.7.2 — the log is made plain before parsing: ANSI CSI/OSC
   escapes and other C0/C1 control bytes are stripped from the decoded log
   (and from `trace` input). A red `ERROR:` line printed its ESC bytes into
