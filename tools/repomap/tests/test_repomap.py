@@ -8,7 +8,7 @@ import repomap
 REPOMAP = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "repomap.py")
 REPO = os.path.join(os.path.dirname(__file__), "fixtures", "repo")
-PREFIX = REPO.replace("\\", "/") + "/"
+PREFIX = ""   # outline paths are relative to DIR
 
 _LINECACHE = {}
 
@@ -494,3 +494,21 @@ def test_stdout_uses_lf_line_endings():
                           capture_output=True)
     assert proc.returncode == 0
     assert b"\n" in proc.stdout and b"\r" not in proc.stdout
+
+
+def test_absolute_dir_gets_the_same_map_as_relative(capsys, monkeypatch):
+    # DIR used to prefix every outline line, so an absolute DIR cost ~18
+    # tokens per line and got far fewer outlines under the same budget.
+    monkeypatch.chdir(os.path.dirname(REPO))
+    def both(budget):
+        return [run([d, "--max-tokens", budget], capsys)[1]
+                for d in ("repo", os.path.abspath("repo"))]
+    rel, absolute = both("0")
+    assert rel.splitlines()[1:] == absolute.splitlines()[1:]
+    rel, absolute = both("300")    # was 7 outlines vs 1
+    assert len(ref_headers(absolute)) == len(ref_headers(rel)) == 7
+
+
+def test_estimate_rounds_up():
+    assert repomap._est(["abc"]) == 1      # 4 bytes with the newline
+    assert repomap._est(["abcd"]) == 2     # 5 bytes: over one token

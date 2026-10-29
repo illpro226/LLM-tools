@@ -119,3 +119,20 @@ fit, and is skipped when there are no outlines to reserve it for.
 Consequences: every budget now terminates, flooring at depth 1 with one
 entry of each kind — constant in the file count.
 
+
+## ADR-009: Paths are relative to DIR, which is named once — Accepted (2026-10-29)
+
+Context: DIR was printed in the header, as the tree root, and as a prefix
+on every outline line. An absolute DIR (what agents often pass) cost ~18
+tokens per outline line: `repomap <abs>/tools/repoindex` showed 7 of 26
+outlines with no signatures where the relative call showed 19 with
+signatures, and the tree-only floor grew with len(DIR), so small caps were
+never met (docs/known-issues/archive/repomap-dir-prefix-on-every-line-eats-budget.md).
+Decision: the header names DIR once (`repomap DIR — …, paths relative to
+it`), the tree root is `./`, and every `path:line` is relative to DIR. With
+DIR `.` output is unchanged. The token estimate also rounds up, so a render
+1–3 bytes over the cap no longer counts as within it.
+Consequences: an absolute and a relative DIR get the same map, and the
+floor no longer depends on the checkout path. Following a reference with
+`xread` from outside DIR means joining DIR and the path, which the header
+states.

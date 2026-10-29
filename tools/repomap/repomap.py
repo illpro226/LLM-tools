@@ -31,7 +31,7 @@ import posixpath
 import re
 import sys
 
-__version__ = "0.5.1"
+__version__ = "0.6.0"
 
 # ADR-007: the token cap is on by default. An orientation map is read at
 # the start of a task, when context is most valuable; 3000 covers a
@@ -80,8 +80,10 @@ class RepomapError(Exception):
 
 
 def _est(lines):
-    """Token estimate: bytes/4 including newlines (PRD convention)."""
-    return sum(len(l.encode("utf-8", "replace")) + 1 for l in lines) // 4
+    """Token estimate: bytes/4 including newlines (PRD convention), rounded
+    up — rounding down let a render 1-3 bytes over the cap count as within
+    it."""
+    return -(-sum(len(l.encode("utf-8", "replace")) + 1 for l in lines) // 4)
 
 
 def _clean_sig(text, cap=SIG_CAP):
@@ -668,8 +670,10 @@ def _collapse_tests(symbols):
     return out
 
 
-def _file_block(f, prefix, detail):
-    dpath = prefix + f["rel"]
+def _file_block(f, detail):
+    # Relative to DIR: a prefix on every line made an absolute DIR cost ~18
+    # tokens per outline line, and the ladder's floor grow with len(DIR).
+    dpath = f["rel"]
     tag = "" if f["class"] == "src" else ", " + f["class"]
     lines = ["%s  [refs %d%s]" % (dpath, f["score"], tag)]
     if detail == "summary":
@@ -691,11 +695,13 @@ def _file_block(f, prefix, detail):
 
 
 def _render(ctx, stage, k, depth_limit, cap=None, fold=False):
-    lines = ["repomap %s — %d source files / %d files  "
+    # DIR is named once, here: every path below is relative to it, so the
+    # ladder's floor does not grow with len(DIR).
+    label = ctx["label"].replace("\\", "/").rstrip("/") or "."
+    lines = ["repomap %s — %d source files / %d files%s  "
              "(ranking: heuristic, identifier references)"
-             % (ctx["label"], ctx["n_source"], ctx["n_total"]), ""]
-    root_label = ctx["label"].replace("\\", "/").rstrip("/") or "."
-    lines.append(root_label + "/")
+             % (label, ctx["n_source"], ctx["n_total"],
+                "" if label == "." else ", paths relative to it"), "", "./"]
     lines += _tree_lines(ctx["tree"], ctx["focus"], depth_limit, cap, fold)
     order = ctx["order"]
     collapsed = 0
@@ -707,7 +713,7 @@ def _render(ctx, stage, k, depth_limit, cap=None, fold=False):
             else:
                 detail = "full" if stage == "full" else "names"
             lines.append("")
-            lines += _file_block(f, ctx["prefix"], detail)
+            lines += _file_block(f, detail)
     notes = []
     if collapsed:
         notes.append("(%d file%s outside --focus %s collapsed to one line; "
@@ -838,9 +844,7 @@ def main(argv=None):
         order = [f for f in files if f["symbols"]]
         if focus:
             order.sort(key=lambda f: 0 if _in_focus(f, focus) else 1)
-        label = args.dir.replace("\\", "/")
-        prefix = "" if label in (".", "./") else label.rstrip("/") + "/"
-        ctx = {"label": args.dir, "prefix": prefix, "tree": tree,
+        ctx = {"label": args.dir, "tree": tree,
                "order": order, "focus": focus, "n_source": len(files),
                "n_total": total, "budget": max(0, args.max_tokens)}
         lines = build_output(ctx)

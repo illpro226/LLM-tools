@@ -1,5 +1,13 @@
 # repomap Changelog
 
+- 2026-10-29: v0.6.0 — **DIR was repeated on every outline line**, so an
+  absolute DIR got far fewer outlines (`repomap <abs>/tools/repoindex`: 7
+  of 26, no signatures; relative: 19 with signatures) and the tree-only
+  floor grew with len(DIR) — the budget tests failed from a long worktree
+  path. Paths are now relative to DIR, which the header names once
+  (`…, paths relative to it`); the tree root is `./` (ADR-009). The token
+  estimate rounds up, so a render 1–3 bytes over the cap no longer passes.
+  Output for DIR `.` is unchanged. 2 new tests (38 total).
 - 2026-10-29: v0.5.1 — **stdout wrote CRLF on Windows**, one byte per
   line the bytes/4 budget never counted (a 3000-token cap printed ~3094),
   and `$(repomap …)` kept a stray CR on every line. stdout is now pinned to
