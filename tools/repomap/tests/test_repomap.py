@@ -485,3 +485,12 @@ def test_form_feed_does_not_shift_symbol_lines(tmp_path, capsys):
                                      b"  return 1;\n}\n"})
     out = run([root, "--max-tokens", "0"], capsys)[1]
     assert re.search(r"ff\.c:3 .*target", out), out
+
+
+def test_stdout_uses_lf_line_endings():
+    # Windows text mode wrote CRLF: one uncounted byte per line, so the
+    # output overshot --max-tokens and `$(repomap …)` kept a stray CR.
+    proc = subprocess.run([sys.executable, REPOMAP, REPO, "--max-tokens", "0"],
+                          capture_output=True)
+    assert proc.returncode == 0
+    assert b"\n" in proc.stdout and b"\r" not in proc.stdout

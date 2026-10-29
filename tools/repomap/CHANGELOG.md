@@ -1,5 +1,9 @@
 # repomap Changelog
 
+- 2026-10-29: v0.5.1 — **stdout wrote CRLF on Windows**, one byte per
+  line the bytes/4 budget never counted (a 3000-token cap printed ~3094),
+  and `$(repomap …)` kept a stray CR on every line. stdout is now pinned to
+  `newline="\n"`, as sgrep's is. 1 new test (36 total).
 - 2026-10-09: v0.5.0 — fixes for three known issues and one shared one,
   each pinned by a test that fails on v0.4.0.
   **Test fixtures outranked the package they test.** `repomap

@@ -1,8 +1,8 @@
 # ISS — repomap writes CRLF on Windows, so its output overshoots --max-tokens
 
-Status: open
+Status: resolved
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 Severity: invariant violation (budget), papercut (line endings)
 
 ## What broke
@@ -34,3 +34,5 @@ Expected: `\n` line endings on every platform, as sgrep has done since that fix.
 ## What changed
 
 Nothing yet. Filed from the 2026-10-29 sgrep/repomap audit.
+
+Resolved: stdout reconfigured with `newline="\n"`, pinned by test_stdout_uses_lf_line_endings, repomap v0.5.1.

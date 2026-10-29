@@ -31,7 +31,7 @@ import posixpath
 import re
 import sys
 
-__version__ = "0.5.0"
+__version__ = "0.5.1"
 
 # ADR-007: the token cap is on by default. An orientation map is read at
 # the start of a task, when context is most valuable; 3000 covers a
@@ -848,8 +848,10 @@ def main(argv=None):
         print("repomap: %s" % exc, file=sys.stderr)
         return 2
 
-    try:  # echo file content byte-faithfully, not via a cp1252 console default
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    try:  # echo file content byte-faithfully, not via a cp1252 console default;
+        # newline: Windows text mode wrote CRLF, one uncounted byte per line
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace",
+                               newline="\n")
     except (AttributeError, ValueError):
         pass
     print("\n".join(lines))
