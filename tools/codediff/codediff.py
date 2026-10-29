@@ -45,7 +45,7 @@ try:
 except ImportError:  # pragma: no cover - Python < 3.11
     tomllib = None
 
-__version__ = "0.6.3"
+__version__ = "0.6.4"
 
 # ADR-007: the token cap is on by default. A pre-commit summary is read
 # while the context already holds the work that produced the diff, so it
@@ -75,7 +75,11 @@ _MD_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 # Content above the first heading still belongs to somebody.
 _MD_PREAMBLE = "(preamble)"
 
-_LIT_RE = re.compile(r"\d+\.\d+|\d+|'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"")
+# Numbers only as whole tokens: the `32` in `u32` or `Vec2` is part of an
+# identifier, and masking it made `u32` → `u64` compare equal, so a changed
+# signature read as a body edit.
+_LIT_RE = re.compile(r"(?<!\w)(?:\d+\.\d+|\d+)(?!\w)"
+                     r"|'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"")
 _TOKEN_RE = re.compile(
     r"\d+\.\d+|\d+|'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|\w+|\S")
 _COND_RE = re.compile(r"^\s*(?:if|elif|else if|else\b|switch|case|match|"

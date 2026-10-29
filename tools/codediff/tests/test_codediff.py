@@ -740,3 +740,42 @@ def test_markdown_edit_in_repeated_section_still_reported(tmp_path):
     doc = run_json(work)
     assert [e["text"] for e in doc["docs"]] == [
         "~ Added (body +1 line)"]
+
+
+# ------------------------------------------- 2026-10-29 audit wave 2 fixes
+
+def _commit(work, files, msg="change"):
+    for rel, text in files.items():
+        write(work, rel, text)
+    g(work, "add", "-A")
+    g(work, "commit", "-m", msg)
+
+
+AREA_RS = "pub fn area(w: u32, h: u32) -> u32 {\n    w * h\n}\n"
+
+
+def test_type_width_change_is_a_signature_change(tmp_path):
+    """`u32` → `u64` masked the digits as numeric literals, so the edit read
+    as `body changed` with no API entry and no public-API flag."""
+    work = _tiny_repo(tmp_path, {"lib.rs": AREA_RS})
+    _commit(work, {"lib.rs": AREA_RS.replace("u32", "u64")})
+    doc = run_json(work, "--no-update", "HEAD~1..HEAD")
+    assert [e["text"] for e in doc["api"]] == [
+        "~ pub fn area(w: u32, h: u32) -> u32 → "
+        "pub fn area(w: u64, h: u64) -> u64"]
+    assert doc["behavior"] == []
+    assert any("public API" in str(f) for f in doc["risk_flags"]), doc["risk_flags"]
+
+
+@pytest.mark.parametrize("old,new", [
+    ("func F(a int32) int32", "func F(a int64) int64"),
+    ("function f(b: Uint8Array)", "function f(b: Uint16Array)"),
+    ("def f(v: Vec2):", "def f(v: Vec3):"),
+])
+def test_digits_inside_identifiers_are_not_literals(old, new):
+    assert codediff._mask_literals(old) != codediff._mask_literals(new)
+
+
+def test_real_numeric_defaults_still_mask():
+    assert codediff._mask_literals("def f(x=1, y=2.5):") == \
+        codediff._mask_literals("def f(x=3, y=4.0):")

@@ -1,5 +1,11 @@
 # codediff Changelog
 
+- 2026-10-29: v0.6.4 - **A type-width change is a signature change.** The
+  literal mask matched digits inside identifiers, so `u32` → `u64`, `int32` →
+  `int64` or `Vec2` → `Vec3` compared equal and a changed `pub fn` signature
+  read as `body changed`, with no API entry and no public-API flag. Numbers
+  are now masked only as whole tokens. 5 new tests (79 total) (known-issue
+  codediff-type-width-signature-change-hidden-as-body).
 - 2026-10-21: v0.6.3 - **A repeated markdown heading no longer shifts every
   pairing.** Sections were keyed by level, title and occurrence number, so a
   new `## [1.3.0]` entry made each later `### Added` pair with the previous
