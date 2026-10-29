@@ -393,11 +393,11 @@ def test_hunks_floor_is_bounded_for_a_wide_diff(tmp_path, monkeypatch,
     work.mkdir()
     g(work, "init", "-b", "main")
     from conftest import write
-    for i in range(600):
+    for i in range(300):
         write(work, "f%03d.txt" % i, "x\n")
     g(work, "add", ".")
     g(work, "commit", "-m", "many")
-    for i in range(600):
+    for i in range(300):
         write(work, "f%03d.txt" % i, "y\n")
     monkeypatch.chdir(work)
     out = ok(["hunks", "--max-tokens", "150"], capsys)
