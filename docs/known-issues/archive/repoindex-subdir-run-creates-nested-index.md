@@ -41,3 +41,5 @@ require an explicit `--root`.
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 audit.
+
+Resolved: without --root, the root is the git toplevel (capped at $HOME), else the nearest .repoindex/, else an error, repoindex v0.1.10

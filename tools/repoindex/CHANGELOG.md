@@ -1,5 +1,15 @@
 # repoindex Changelog
 
+- 2026-10-29: v0.1.10 - **The root is resolved, not assumed.** Without
+  `--root`, repoindex uses the git toplevel (the search stops at `$HOME`, as in
+  codediff and gitbrief; `GIT_CEILING_DIRECTORIES` wins if set), else the
+  nearest ancestor with a `.repoindex/`, else refuses with
+  `pass --root DIR` (exit 2). From a subdirectory it used to build a second,
+  partial index and write a stray `.gitignore`. **`--root` must be an existing
+  directory**: a missing one is no longer created, and a file is no longer a
+  traceback; both are `repoindex: --root X: not a directory`, exit 2. 5 new
+  tests (80 total) (known-issues repoindex-root-not-validated,
+  repoindex-subdir-run-creates-nested-index).
 - 2026-10-29: v0.1.9 - **`build` is atomic.** It writes a temp file in
   `.repoindex/` and `os.replace`s it over the old index (retrying briefly on
   Windows while a reader holds it), so readers never see an empty index and

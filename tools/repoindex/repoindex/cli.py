@@ -6,6 +6,7 @@ import hashlib
 import os
 import re
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time
@@ -338,10 +339,62 @@ def _pin_utf8():
             pass
 
 
+def _git_toplevel(cwd):
+    """`git rev-parse --show-toplevel`, with the walk capped at $HOME like
+    codediff/gitbrief: a dotfiles repo at $HOME would otherwise adopt every
+    unrelated directory below it. GIT_CEILING_DIRECTORIES, if set, wins."""
+    env = dict(os.environ)
+    home = os.path.expanduser("~")
+    if "GIT_CEILING_DIRECTORIES" not in env and home and os.path.isdir(home):
+        env["GIT_CEILING_DIRECTORIES"] = home
+    try:
+        proc = subprocess.run(["git", "rev-parse", "--show-toplevel"],
+                              cwd=cwd, env=env, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    top = proc.stdout.strip()
+    return os.path.abspath(top) if proc.returncode == 0 and top else None
+
+
+def _nearest_index_dir(cwd):
+    """The closest ancestor (below $HOME) that already has a .repoindex/."""
+    home = os.path.normcase(os.path.abspath(os.path.expanduser("~")))
+    d = os.path.abspath(cwd)
+    while os.path.normcase(d) != home:
+        if os.path.isdir(os.path.join(d, ".repoindex")):
+            return d
+        parent = os.path.dirname(d)
+        if parent == d:
+            return None
+        d = parent
+    return None
+
+
+def resolve_root(explicit):
+    """(root, None) or (None, one-line error). An explicit --root must be an
+    existing directory -- build never creates it. Without one, the git
+    toplevel, else the nearest existing index: never the bare cwd, which
+    from a subdirectory built a second, partial index and a stray
+    .gitignore."""
+    if explicit is not None:
+        if not os.path.isdir(explicit):
+            return None, f"--root {explicit}: not a directory"
+        return os.path.abspath(explicit), None
+    cwd = os.getcwd()
+    root = _git_toplevel(cwd) or _nearest_index_dir(cwd)
+    if root is None:
+        return None, ("not inside a git repo or an indexed tree "
+                      "-- pass --root DIR")
+    return root, None
+
+
 def main(argv=None):
     _pin_utf8()
     parser = argparse.ArgumentParser(prog="repoindex")
-    parser.add_argument("--root", default=".", help="repo root (default: cwd)")
+    parser.add_argument("--root", default=None,
+                        help="repo root (default: the git toplevel, else the "
+                             "nearest directory with a .repoindex/)")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("build")
     sub.add_parser("update")
@@ -350,14 +403,17 @@ def main(argv=None):
     sql_parser.add_argument("query")
 
     args = parser.parse_args(argv)
+    root, err = resolve_root(args.root)
+    if err:
+        return _fail(err)
     if args.command == "build":
-        return build(args.root)
+        return build(root)
     if args.command == "update":
-        return update(args.root)
+        return update(root)
     if args.command == "status":
-        return status(args.root)
+        return status(root)
     if args.command == "sql":
-        return sql(args.root, args.query)
+        return sql(root, args.query)
     return 1
 
 

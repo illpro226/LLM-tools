@@ -862,3 +862,66 @@ def test_concurrent_builds_all_succeed(repo):
     assert all(rc == 0 for rc, _ in results), results
     assert not any("Traceback" in err for _, err in results)
     assert _n_files(repo) > 0
+
+
+# ------------------------------------------------------------ root resolution
+
+def test_missing_root_is_an_error_and_creates_nothing(tmp_path, capsys):
+    target = tmp_path / "nope" / "deeper"
+    assert cli.main(["--root", str(target), "build"]) == 2
+    err = capsys.readouterr().err.strip()
+    assert err == f"repoindex: --root {target}: not a directory"
+    assert not (tmp_path / "nope").exists()
+
+
+def test_file_root_is_an_error(tmp_path, capsys):
+    f = tmp_path / "f.txt"
+    f.write_text("x\n")
+    assert cli.main(["--root", str(f), "build"]) == 2
+    assert "not a directory" in capsys.readouterr().err
+
+
+def _git_init(path):
+    import subprocess
+    subprocess.run(["git", "init", "-q", str(path)], check=True)
+
+
+def test_subdir_run_uses_the_repo_root(tmp_path, monkeypatch, capsys):
+    _git_init(tmp_path)
+    (tmp_path / "a.py").write_text("def a():\n    pass\n")
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "s.py").write_text("def s():\n    pass\n")
+    monkeypatch.chdir(sub)
+    assert cli.main(["build"]) == 0
+    assert (tmp_path / ".repoindex" / "index.db").exists()
+    assert not (sub / ".repoindex").exists()
+    assert not (sub / ".gitignore").exists()
+    assert cli.main(["status"]) == 0
+    assert "fresh" in capsys.readouterr().out
+    conn = _connect(tmp_path)
+    assert sorted(r[0] for r in _rows(conn, "SELECT path FROM files")) == \
+        ["a.py", "sub/s.py"]
+    conn.close()
+
+
+def test_outside_any_repo_refuses_without_root(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    d = tmp_path / "plain"
+    d.mkdir()
+    (d / "x.py").write_text("x = 1\n")
+    monkeypatch.chdir(d)
+    assert cli.main(["update"]) == 2
+    assert "--root" in capsys.readouterr().err
+    assert not (d / ".repoindex").exists() and not (d / ".gitignore").exists()
+
+
+def test_non_git_tree_finds_nearest_existing_index(tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    top = tmp_path / "plain"
+    (top / "sub").mkdir(parents=True)
+    (top / "a.py").write_text("def a():\n    pass\n")
+    cli.build(str(top))
+    monkeypatch.chdir(top / "sub")
+    assert cli.main(["status"]) == 0
+    assert not (top / "sub" / ".repoindex").exists()
