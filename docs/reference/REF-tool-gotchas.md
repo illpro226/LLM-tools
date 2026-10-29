@@ -35,7 +35,7 @@ tools test the same way from `archive/rq/` and `archive/testmap/`.
 | `gitbrief`, `codediff` | Build temp repos; need `git` on PATH (`codediff` also needs the sibling `repoindex` importable). |
 | `structo` | `-m "not slow"` skips the memory test. |
 | `mcp` | Tests from `mcp/`, not `tools/`. Parity tests run the real CLIs and the server against this repo's own files and git history. |
-| `repomap`, `structo` | Small-budget tests fail when run from a deep checkout (e.g. `.claude/worktrees/…`); see `docs/known-issues/budget-tests-fail-under-long-checkout-paths.md`. |
+| `repomap` | Paths in the map are relative to DIR, which the header names once (`…, paths relative to it`): join them to DIR before `xread` when DIR is not `.`. |
 
 ## Default token budgets
 
