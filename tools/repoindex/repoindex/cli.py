@@ -307,6 +307,19 @@ _WRITE_RE = re.compile(
     re.IGNORECASE)
 
 
+def _index_readable(uri):
+    """True if the index opens and has its `files` table."""
+    try:
+        conn = sqlite3.connect(uri, uri=True)
+        try:
+            return conn.execute("SELECT 1 FROM sqlite_master "
+                                "WHERE name='files'").fetchone() is not None
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return False
+
+
 def sql(root, query):
     root = os.path.abspath(root)
     db_path = _db_path(root)
@@ -324,9 +337,13 @@ def sql(root, query):
         cur = conn.execute(query)
         rows = cur.fetchall()
     except sqlite3.Error as e:
+        if not _index_readable(uri):
+            # Corrupt, truncated or emptied index: the bare sqlite error
+            # ("file is not a database") reads like a bad query.
+            e = _unreadable(db_path, root, e)
         print(f"repoindex sql: {e}", file=sys.stderr)
         return 2
-    cols = [d[0] for d in cur.description] if cur.description else []
+    cols =[d[0] for d in cur.description] if cur.description else []
     _print_table(cols, rows)
     conn.close()
     return 0

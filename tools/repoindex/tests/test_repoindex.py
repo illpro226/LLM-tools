@@ -869,6 +869,28 @@ def test_status_on_corrupt_index_is_one_line_error(repo, capsys, kind):
 
 
 @pytest.mark.parametrize("kind", ["garbage", "empty", "truncated"])
+def test_sql_on_corrupt_index_says_to_rebuild(repo, capsys, kind):
+    """Printed a bare `repoindex sql: file is not a database`, which reads
+    like a bad query rather than a broken index."""
+    cli.build(str(repo))
+    _write_bad_index(repo, kind)
+    capsys.readouterr()
+    rc = cli.sql(str(repo), "SELECT path FROM files")
+    err = capsys.readouterr().err.strip()
+    assert rc == 2
+    assert len(err.splitlines()) == 1
+    assert "index.db" in err and "repoindex build" in err
+
+
+def test_sql_query_error_on_a_good_index_has_no_rebuild_hint(repo, capsys):
+    cli.build(str(repo))
+    capsys.readouterr()
+    assert cli.sql(str(repo), "SELECT nope FROM files") == 2
+    err = capsys.readouterr().err
+    assert "no such column" in err and "build" not in err
+
+
+@pytest.mark.parametrize("kind", ["garbage", "empty", "truncated"])
 def test_update_on_corrupt_index_rebuilds(repo, capsys, kind):
     cli.build(str(repo))
     n = _n_files(repo)

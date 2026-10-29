@@ -1,5 +1,11 @@
 # repoindex Changelog
 
+- 2026-10-29: v0.1.14 - **`sql` on a corrupt index says to rebuild.** It
+  printed the bare sqlite error (`repoindex sql: file is not a database`),
+  which reads like a bad query. When a query fails and the index does not
+  open with its `files` table, the message names the index file as
+  unreadable and says to run `repoindex build` (exit 2, as before). Query errors on a healthy index are unchanged.
+  4 new tests (93 total).
 - 2026-10-29: v0.1.13 - **`sql` output carries no padding waste.** Columns
   were padded to their widest whole value, so a multi-line cell
   (`select sql from sqlite_master`) padded every line out to its full length:
