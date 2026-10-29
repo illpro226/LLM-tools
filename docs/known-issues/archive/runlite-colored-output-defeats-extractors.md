@@ -47,3 +47,5 @@ Nothing yet. Found in the 2026-10-29 audit. Related:
 `runlite-ansi-and-control-bytes-pass-through.md`. One fix (strip CSI
 sequences from the decoded log before parsing and printing) would close
 both.
+
+Resolved: ANSI is stripped before the extractors run, so a --color=yes pytest run reports exactly like the plain run (regression test runs both), runlite v0.7.2

@@ -1,5 +1,16 @@
 # runlite Changelog
 
+- 2026-10-29: v0.7.2 — the log is made plain before parsing: ANSI CSI/OSC
+  escapes and other C0/C1 control bytes are stripped from the decoded log
+  (and from `trace` input). A red `ERROR:` line printed its ESC bytes into
+  the report (INVARIANTS.md § Output: no ANSI), and `pytest --color=yes`
+  turned one `FAIL test_a  test_x.py:5` into 9 escape-laden problems
+  because the anchored extractor regexes never matched. The coloured run
+  now reports exactly like the plain one; `--full-log` keeps the raw
+  bytes. STATUS.md's per-file test count is corrected (it said 46 where
+  there were 47). Known-issues runlite-ansi-and-control-bytes-pass-through,
+  runlite-colored-output-defeats-extractors, runlite-status-test-count-drift.
+  4 new tests (100 total).
 - 2026-10-21: v0.7.1 — on Windows, a `.sh` file or `#!` sh/bash script as
   argv[0] now runs through Git Bash's `bash.exe` instead of failing with
   WinError 193 (known-issue runlite-cannot-run-sh-scripts-on-windows).

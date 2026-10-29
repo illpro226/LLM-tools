@@ -499,3 +499,62 @@ def test_generic_pass_keeps_a_short_tail():
     lines = runlite.render(0, 0.1, "generic", problems, tail, 0, "")
     assert lines[-1] == "  build finished in 2.1s"
     assert "log tail (last 3 lines)" in lines
+
+
+# ------------------------------------------------- 2026-10-29 audit (wave 2)
+
+def _no_control(text):
+    return not re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", text)
+
+
+def test_ansi_escapes_never_reach_the_report(capsys):
+    """runlite-ansi-and-control-bytes-pass-through: a red ERROR line was
+    printed with its ESC sequences intact."""
+    prog = ("print('\x1b[31mERROR: red failure\x1b[0m'); "
+            "raise SystemExit(1)")
+    code, out, _ = run(["--", sys.executable, "-c", prog], capsys)
+    assert code == 1
+    assert "\x1b" not in out and _no_control(out)
+    assert "ERROR: red failure" in out.splitlines()
+
+
+def test_binary_output_leaves_no_control_bytes(tmp_path, capsys):
+    prog = ("import sys; sys.stdout.buffer.write(bytes(range(256)) * 20); "
+            "sys.exit(1)")
+    dest = tmp_path / "raw.log"
+    code, out, _ = run(["--full-log", str(dest), "--",
+                        sys.executable, "-c", prog], capsys)
+    assert code == 1
+    assert _no_control(out)
+    assert b"\x1b" in dest.read_bytes()  # the raw log stays raw
+
+
+def test_trace_input_is_made_plain(tmp_path, capsys):
+    trace = tmp_path / "t.log"
+    trace.write_text("\x1b[31mTraceback (most recent call last):\x1b[0m\n"
+                     '  File "app/main.py", line 3, in <module>\n'
+                     "    boom()\n"
+                     "\x1b[1mValueError: bad\x07\x1b[0m\n", encoding="utf-8")
+    code = runlite.main(["trace", str(trace)])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "\x1b" not in out and _no_control(out)
+    assert "ValueError: bad" in out
+
+
+def test_coloured_pytest_reports_like_plain(tmp_path, capsys):
+    """runlite-colored-output-defeats-extractors: --color=yes turned one
+    `FAIL test_a` into 9 escape-laden problems."""
+    (tmp_path / "test_x.py").write_text(
+        "def helper():\n    return 1\n\n\n"
+        "def test_a():\n    assert helper() == 2\n\n\n"
+        "def test_b():\n    assert True\n", encoding="utf-8")
+    base = ["--", sys.executable, "-m", "pytest", "-q", "-p",
+            "no:cacheprovider", "--rootdir", str(tmp_path),
+            str(tmp_path / "test_x.py")]
+    _, plain, _ = run(base, capsys)
+    _, colour, _ = run(base + ["--color=yes"], capsys)
+    assert "1 problem " in colour.splitlines()[0]
+    assert "\x1b" not in colour
+    assert any(l.startswith("FAIL test_a") for l in colour.splitlines())
+    assert colour.splitlines()[1:] == plain.splitlines()[1:]

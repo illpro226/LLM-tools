@@ -1,6 +1,6 @@
 # runlite Status
 
-Implemented (v0.7.1) and passing tests.
+Implemented (v0.7.2) and passing tests.
 
 - `runlite.py` — single-file CLI covering all PRD modes: run + distilled
   report (exit code, wall time, problems with `file:line`), `--max-tokens`
@@ -26,6 +26,10 @@ Implemented (v0.7.1) and passing tests.
 - The header reports the exact size of the log the report replaced
   (`[log N B]`), from the buffer runlite already holds; omitted when the
   size was not measured, so an unmeasured run never reads as an empty log.
+- The captured log is made plain before any extractor sees it: ANSI
+  escapes (CSI/OSC) and other control bytes are stripped, so a
+  `--color=yes` run reports like a plain one and no escape reaches the
+  report. `--full-log` still writes the raw bytes. `trace` input too.
 - Exit codes: passthrough of the wrapped command; reserved 125 (runlite
   internal) and 127 (command not found).
 - Windows: argv[0] resolves through `shutil.which` (PATHEXT-aware) so
@@ -46,9 +50,9 @@ Implemented (v0.7.1) and passing tests.
 - Known limit: JVM library detection is package-prefix based (JDK, test
   runners, build tools only), so third-party framework frames read as
   project frames — deliberate, see ADR-005.
-- Tests: `tests/test_runlite.py` (46) against canned logs in
+- Tests: `tests/test_runlite.py` (51) against canned logs in
   `tests/fixtures/logs/`, `tests/test_runlite_trace.py` (49) against canned
-  traces in `tests/fixtures/traces/`; 96 total, no real toolchains needed.
+  traces in `tests/fixtures/traces/`; 100 total, no real toolchains needed.
 
 Not done / later: no packaging or PATH install story yet (run `./runlite.py`
 or symlink it); no timeout handling; no `--json` report.

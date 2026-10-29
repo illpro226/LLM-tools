@@ -35,7 +35,7 @@ import subprocess
 import sys
 import time
 
-__version__ = "0.7.1"
+__version__ = "0.7.2"
 
 EXIT_INTERNAL = 125   # runlite's own failure, never the wrapped command's
 EXIT_NOT_FOUND = 127
@@ -49,6 +49,21 @@ MAX_CONTEXT = 6       # cc extractor: context lines kept per diagnostic
 
 # Loose path:line matcher for attaching references to free-form lines.
 FILE_LINE = re.compile(r"([A-Za-z0-9_.\\/-]+\.[A-Za-z][A-Za-z0-9]*):(\d+)")
+
+
+# Terminal escapes: CSI (colour, cursor), OSC (titles, links) and the
+# two-byte ESC forms; 0x9b is the 8-bit CSI introducer.
+_ANSI = re.compile(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]"
+                   r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?"
+                   r"|\x1b[ -/]*[0-~]?")
+# Other C0/C1 control bytes; tab, newline and CR stay for splitlines.
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+
+
+def _plain(text):
+    """The log as plain text: INVARIANTS.md says no ANSI in a report, and
+    a colour code in front of `FAILED` defeats every anchored extractor."""
+    return _CONTROL.sub("", _ANSI.sub("", text))
 
 
 # ----------------------------------------------------------------- problems
@@ -1257,7 +1272,7 @@ def _read_trace_input(path):
     else:
         with open(path, "rb") as fh:
             data = fh.read()
-    return data.decode("utf-8", errors="replace"), len(data)
+    return _plain(data.decode("utf-8", errors="replace")), len(data)
 
 
 def main_trace(argv):
@@ -1419,7 +1434,8 @@ def main(argv=None):
         return EXIT_INTERNAL
 
     raw = proc.stdout or b""
-    log = raw.decode("utf-8", errors="replace")
+    # --full-log keeps the raw bytes; only the report is made plain.
+    log = _plain(raw.decode("utf-8", errors="replace"))
 
     log_error = None
     if args.full_log:

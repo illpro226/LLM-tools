@@ -34,3 +34,5 @@ extractor and the tail print the decoded text verbatim.
 
 Nothing yet. Found in the 2026-10-29 audit. Colour also defeats the
 extractors; see `runlite-colored-output-defeats-extractors.md`.
+
+Resolved: decoded log (and trace input) stripped of ANSI CSI/OSC escapes and C0/C1 control bytes before parsing and printing; --full-log keeps raw bytes, runlite v0.7.2
