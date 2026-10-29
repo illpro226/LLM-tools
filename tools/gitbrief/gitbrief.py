@@ -27,7 +27,7 @@ import re
 import subprocess
 import sys
 
-__version__ = "0.4.1"
+__version__ = "0.4.2"
 
 # ADR-006: the token cap is on by default. `hunks` on a large working diff
 # is exactly the call that floods a context window, and it is never the
@@ -849,14 +849,20 @@ def main(argv=None):
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     except (AttributeError, ValueError):
         pass
+    budget_help = ("cap output at roughly N tokens (bytes/4) "
+                   "(default: %d, 0 = unbounded)" % DEFAULT_MAX_TOKENS)
+    top = argparse.ArgumentParser(add_help=False)
+    top.add_argument("--max-tokens", type=int, metavar="N",
+                     default=DEFAULT_MAX_TOKENS, help=budget_help)
+    # The subcommands' copy has no default: argparse writes a subparser's
+    # defaults over the namespace, so a default here silently replaced a
+    # --max-tokens given before the subcommand. Either position works;
+    # after the subcommand wins if both are given.
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--max-tokens", type=int, metavar="N",
-                        default=DEFAULT_MAX_TOKENS,
-                        help="cap output at roughly N tokens (bytes/4) "
-                             "(default: %d, 0 = unbounded)"
-                             % DEFAULT_MAX_TOKENS)
+                        default=argparse.SUPPRESS, help=budget_help)
     parser = argparse.ArgumentParser(
-        prog="gitbrief", parents=[common],
+        prog="gitbrief", parents=[top],
         description="layered, token-cheap views of git state "
                     "(default: branch, status+diffstat, last commits)")
     parser.add_argument("--version", action="version",

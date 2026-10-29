@@ -604,3 +604,18 @@ def test_hunks_keep_a_line_holding_a_form_feed_whole(tmp_path, monkeypatch,
     monkeypatch.chdir(work)
     out = ok(["hunks"], capsys)
     assert "  -a\x0cb" in out and "  +a\x0cc" in out
+
+
+def test_max_tokens_before_a_subcommand_is_honoured(repo, monkeypatch,
+                                                    capsys):
+    # A subparser default used to overwrite the top-level value.
+    monkeypatch.chdir(repo)
+    before = ok(["--max-tokens", "1", "log", "-n", "5"], capsys)
+    after = ok(["log", "--max-tokens", "1", "-n", "5"], capsys)
+    assert "more commits elided" in before
+    assert before == after
+    assert ok(["--max-tokens", "1", "hunks"], capsys) == \
+        ok(["hunks", "--max-tokens", "1"], capsys)
+    # both given: the one after the subcommand wins
+    assert ok(["--max-tokens", "1", "log", "--max-tokens", "0", "-n", "5"],
+              capsys) == ok(["log", "-n", "5"], capsys)

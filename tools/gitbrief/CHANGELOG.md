@@ -1,5 +1,11 @@
 # gitbrief Changelog
 
+- 2026-10-29: v0.4.2 — **`--max-tokens` before a subcommand was ignored.**
+  `gitbrief --max-tokens 20 log -n 30` printed the whole log: each
+  subparser's own default (2000) overwrote the top-level value. The
+  subcommands' copy of the flag now has no default, so either position
+  applies; after the subcommand wins if both are given. 1 new test
+  (49 total).
 - 2026-10-09: v0.4.1 — **a form feed split a diff line in two.** Diff
   output and `pr`'s JS/TS sources were split with `str.splitlines()`,
   which also breaks on `\f` and U+2028: `-a<FF>b` printed as `-a` and
