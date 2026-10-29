@@ -1,5 +1,12 @@
 # gitbrief Changelog
 
+- 2026-10-29: v0.4.3 — **`pr` dropped its symbol list and file list
+  without a word** under the budget, so a missing "changed symbols"
+  section read as "none found". Each cut now adds one line, e.g.
+  `(2 commit lines, per-file list (6 files), changed symbols (1 file)
+  dropped for --max-tokens 50)`. `log`'s elision note now names the cap
+  value too. The `pr` floor is ~50 tokens with the note. 2 new tests
+  (51 total).
 - 2026-10-29: v0.4.2 — **`--max-tokens` before a subcommand was ignored.**
   `gitbrief --max-tokens 20 log -n 30` printed the whole log: each
   subparser's own default (2000) overwrote the top-level value. The

@@ -1,9 +1,9 @@
 # ISS — gitbrief pr drops the symbol list and file list without saying so
 
-Status: open
+Status: resolved
 Severity: invariant violation (INVARIANTS.md "Degradation is announced")
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -45,3 +45,5 @@ name the budget. The ladder in `fit([...])` therefore degrades silently.
 ## What changed
 
 Nothing yet. Filed from the gitbrief/codediff audit (2026-10-29).
+
+Resolved: every `pr` rung that cuts commits, the file list or symbols appends one `(… dropped for --max-tokens N)` line with counts; gitbrief v0.4.3

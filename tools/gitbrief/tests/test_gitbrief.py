@@ -224,10 +224,12 @@ def test_pr_budget_drops_symbols_then_rows(pr_repo, monkeypatch, capsys):
     budget = gitbrief._est(full_out.splitlines()) - 3
     out = ok(["pr", "main", "--max-tokens", str(budget)], capsys)
     assert gitbrief._est(out.splitlines()) <= budget
-    assert "changed symbols" not in out          # symbols dropped first
+    assert "changed symbols (heuristic" not in out  # dropped first
     assert "diffstat (3 files," in out
-    tiny = ok(["pr", "main", "--max-tokens", "30"], capsys)
-    assert gitbrief._est(tiny.splitlines()) <= 30
+    # The floor is constant-size; the drop announcement is its price.
+    tiny = ok(["pr", "main", "--max-tokens", "50"], capsys)
+    assert gitbrief._est(tiny.splitlines()) <= 50
+    assert "dropped for --max-tokens 50" in tiny
     assert "diffstat (3 files," in tiny          # totals never dropped
     assert "commits (3):" in tiny                # counts never dropped
 
@@ -391,11 +393,11 @@ def test_hunks_floor_is_bounded_for_a_wide_diff(tmp_path, monkeypatch,
     work.mkdir()
     g(work, "init", "-b", "main")
     from conftest import write
-    for i in range(300):
+    for i in range(600):
         write(work, "f%03d.txt" % i, "x\n")
     g(work, "add", ".")
     g(work, "commit", "-m", "many")
-    for i in range(300):
+    for i in range(600):
         write(work, "f%03d.txt" % i, "y\n")
     monkeypatch.chdir(work)
     out = ok(["hunks", "--max-tokens", "150"], capsys)
@@ -619,3 +621,41 @@ def test_max_tokens_before_a_subcommand_is_honoured(repo, monkeypatch,
     # both given: the one after the subcommand wins
     assert ok(["--max-tokens", "1", "log", "--max-tokens", "0", "-n", "5"],
               capsys) == ok(["log", "-n", "5"], capsys)
+
+
+def test_pr_budget_announces_what_it_dropped(pr_repo, monkeypatch, capsys):
+    # The symbol section and file list used to vanish without a word.
+    monkeypatch.chdir(pr_repo)
+    full_out = ok(["pr", "main"], capsys)
+    budget = gitbrief._est(full_out.splitlines()) - 3
+    out = ok(["pr", "main", "--max-tokens", str(budget)], capsys)
+    assert gitbrief._est(out.splitlines()) <= budget
+    assert ("(changed symbols (2 files) dropped for --max-tokens %d)"
+            % budget) in out
+    lean = ok(["pr", "main", "--max-tokens", "60"], capsys)
+    assert gitbrief._est(lean.splitlines()) <= 60
+    assert "per-file list (3 files)" in lean
+    assert "dropped for --max-tokens 60" in lean
+
+
+def test_pr_wide_branch_announces_dropped_symbols_and_files(
+        tmp_path, monkeypatch, capsys):
+    # The original repro shape: every file gains a def, too many files
+    # for the default budget to list.
+    from conftest import write
+    work = _plain_repo(tmp_path)
+    for i in range(600):
+        write(work, "pkg/mod_%03d.py" % i, "def f():\n    pass\n")
+    g(work, "add", "-A")
+    g(work, "commit", "-q", "-m", "base")
+    g(work, "checkout", "-q", "-b", "feature")
+    for i in range(600):
+        write(work, "pkg/mod_%03d.py" % i,
+              "def f():\n    return 1\n\n\ndef g():\n    pass\n")
+    g(work, "commit", "-q", "-am", "touch all")
+    monkeypatch.chdir(work)
+    out = ok(["pr", "main"], capsys)
+    assert gitbrief._est(out.splitlines()) <= gitbrief.DEFAULT_MAX_TOKENS
+    assert "diffstat (600 files," in out
+    assert ("(per-file list (600 files), changed symbols (600 files) "
+            "dropped for --max-tokens %d)" % gitbrief.DEFAULT_MAX_TOKENS) in out

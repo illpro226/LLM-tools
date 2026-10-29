@@ -27,7 +27,7 @@ import re
 import subprocess
 import sys
 
-__version__ = "0.4.2"
+__version__ = "0.4.3"
 
 # ADR-006: the token cap is on by default. `hunks` on a large working diff
 # is exactly the call that floods a context window, and it is never the
@@ -524,8 +524,8 @@ def view_log(n, grep, author, budget):
     def render(k):
         lines = commits[:k]
         if k < len(commits):
-            lines.append("(… %d more commits elided for --max-tokens)"
-                         % (len(commits) - k))
+            lines.append("(… %d more commits elided for --max-tokens %d)"
+                         % (len(commits) - k, budget))
         return lines
 
     levels = [lambda k=k: render(k)
@@ -831,6 +831,23 @@ def view_pr(base, budget):
         elif with_symbols and stats:
             lines += ["", "changed symbols: none detected "
                           "(python/js-ts top-level only)"]
+        # INVARIANTS: degradation is announced. A missing symbol section
+        # read as "none found" when the budget had dropped it.
+        dropped = []
+        if n_commits < len(commits):        # not the 1000-listing cap
+            k = len(commits) - n_commits
+            dropped.append("%d commit line%s" % (k, "" if k == 1 else "s"))
+        if stats and not per_file:
+            dropped.append("per-file list (%d file%s)"
+                           % (len(stats), "" if len(stats) == 1 else "s"))
+        if not with_symbols and symbols:
+            dropped.append("changed symbols (%d file%s)"
+                           % (len(symbols), "" if len(symbols) == 1 else "s"))
+        elif not with_symbols and stats:
+            dropped.append("changed-symbols section")
+        if dropped:
+            lines += ["", "(%s dropped for --max-tokens %d)"
+                      % (", ".join(dropped), budget)]
         return lines
 
     n = len(commits)

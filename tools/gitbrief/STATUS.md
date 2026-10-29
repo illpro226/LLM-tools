@@ -1,6 +1,6 @@
 # gitbrief Status
 
-Implemented (v0.4.2) and passing tests.
+Implemented (v0.4.3) and passing tests.
 
 - `gitbrief.py` — single-file, stdlib-only CLI over subprocess `git`
   plumbing (`status --porcelain=v2 --branch`, `diff --numstat`,
@@ -40,7 +40,7 @@ Implemented (v0.4.2) and passing tests.
   `--max-tokens 0` restores unbounded output.
 - git discovery is bounded by `GIT_CEILING_DIRECTORIES`, defaulted to
   `$HOME` (ADR-007); `GITBRIEF_NO_CEILING=1` overrides.
-- Tests: `tests/test_gitbrief.py` (49 tests) against temp repos scripted
+- Tests: `tests/test_gitbrief.py` (51 tests) against temp repos scripted
   by the suite (upstream drift via a local bare remote, staged + unstaged
   + untracked with exact counts, feature branch with known symbol edits);
   host git config is neutralized. A repo-state snapshot asserts every
