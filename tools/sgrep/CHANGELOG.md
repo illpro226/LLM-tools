@@ -1,5 +1,15 @@
 # sgrep Changelog
 
+- 2026-10-29: v0.8.0 — caps now announce what they hid.
+  **`--counts-only` dropped rows under the budget silently**; it now
+  prints the `(+N more files with M matches)` marker the other modes use.
+  **The per-file store cap (200 matches, 400 context lines) hid matches
+  and context unannounced.** Past 200, a line opening a new cluster is
+  still stored (up to 200 more), so a distinct line is no longer called
+  "similar"; matches past both caps print `(+N more not examined ...)`.
+  Context is kept for every stored match (bounded by 2*C each) instead of
+  a flat 400-line cap. `--no-collapse` lifts the store cap like `--plain`,
+  so `--no-collapse --max-tokens 0` lists every match. 6 new tests (61 total).
 - 2026-10-29: v0.7.2 — **a match in a non-UTF-8 file printed as an empty
   line.** rg sends such lines as base64 `bytes`, and sgrep read only
   `text`. Lines (match and context) and paths are now decoded as UTF-8

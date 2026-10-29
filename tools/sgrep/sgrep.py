@@ -29,11 +29,12 @@ import subprocess
 import sys
 import threading
 
-__version__ = "0.7.2"
+__version__ = "0.8.0"
 
 SHOW_ALL_LIMIT = 5    # files with <= this many matching lines show them all
 REPRESENTATIVES = 3   # distinct lines shown when a file exceeds the limit
-MAX_STORED = 200      # matches kept per file; the count keeps rising past it
+MAX_STORED = 200      # matches kept per file (plus up to as many new-cluster
+                      # exemplars); the count keeps rising past it
 STDERR_KEPT = 5       # rg error lines quoted (a regex error is ~4); the
                       # rest are counted, not echoed
 # ADR-005: the budget ladder is on by default. An opt-in cap protects only
@@ -136,11 +137,14 @@ def parse_stream(lines, store_all=False):
     """Consume an `rg --json` event stream incrementally.
 
     Returns {path: {"count", "matches": [(line, text)], "contexts": {line:
-    text}}}; a match is one matching line (rg emits one event per line).
-    `store_all` lifts the per-file MAX_STORED cap (--plain prints every
-    row, and a capped list would corrupt a downstream count).
+    text}, "unexamined"}}; a match is one matching line (rg emits one event
+    per line). `store_all` lifts the per-file store cap (--plain and
+    --no-collapse print every row, and a capped list would drop rows or
+    corrupt a downstream count). `unexamined` counts matches past the cap
+    that were neither stored nor known to be similar to a stored one.
     """
     files = {}
+    state = {}  # per-path parse state, not part of the result
     for raw in lines:
         raw = raw.strip()
         if not raw:
@@ -162,17 +166,52 @@ def parse_stream(lines, store_all=False):
         # values here (sgrep never reopens them), and stable `path:line`
         # references are a suite invariant.
         path = path.replace("\\", "/")
-        entry = files.setdefault(
-            path, {"count": 0, "matches": [], "contexts": {}})
+        entry = files.get(path)
+        if entry is None:
+            entry = files[path] = {"count": 0, "matches": [], "contexts": {},
+                                   "unexamined": 0}
+            state[path] = {"keys": None, "pending": [], "stored": False}
+        st = state[path]
         text = _rg_text(data["lines"]).rstrip("\r\n")
         line = data["line_number"]
         if kind == "match":
             entry["count"] += 1
-            if store_all or len(entry["matches"]) < MAX_STORED:
+            stored = _admit(entry, st, text, store_all)
+            if stored:
                 entry["matches"].append((line, text))
-        elif len(entry["contexts"]) < MAX_STORED * 2:
+                entry["contexts"].update(st["pending"])
+            st["pending"].clear()
+            st["stored"] = stored
+        elif st["stored"]:
             entry["contexts"][line] = text
+        else:
+            # Before-context of a match not yet seen: kept only if that
+            # match is stored, so context is bounded by the stored matches
+            # (at most 2*C lines each) and every stored match has all of it.
+            # A flat context cap cut -C from every match past the 400th line.
+            st["pending"].append((line, text))
     return files
+
+
+def _admit(entry, st, text, store_all):
+    """Store this match? The first MAX_STORED always; past that, only a line
+    whose normalized text opens a new cluster, up to MAX_STORED more, so a
+    distinct line after 200 near-duplicates still gets a representative
+    instead of being folded into "similar". A line past both caps whose
+    cluster is unknown is counted as `unexamined`, and the digest says so."""
+    stored = len(entry["matches"])
+    if store_all or stored < MAX_STORED:
+        return True
+    if st["keys"] is None:
+        st["keys"] = {normalize(t) for _, t in entry["matches"]}
+    key = normalize(text)
+    if key in st["keys"]:
+        return False
+    if stored < 2 * MAX_STORED:
+        st["keys"].add(key)
+        return True
+    entry["unexamined"] += 1
+    return False
 
 
 def run_rg(rg_bin, argv_tail, store_all=False):
@@ -305,6 +344,9 @@ def render(ranked, files, ctx_radius, cap, nfiles, counts_only, files_only,
         rows = [(files[p]["count"], p) for p in kept]
         width = max((len(str(c)) for c, _ in rows), default=1)
         lines = ["%*d  %s" % (width, c, p) for c, p in rows]
+        # Without the marker, the total line read as a summary of the rows
+        # above it and the cut rows vanished unannounced.
+        lines += _dropped_files_note(ranked, kept, files)
         total = sum(files[p]["count"] for p in ranked)
         lines.append("total: %d matches in %d files" % (total, len(ranked)))
         return lines
@@ -337,6 +379,10 @@ def render(ranked, files, ctx_radius, cap, nfiles, counts_only, files_only,
                 # they replaced. Match lines keep the full path:line, so
                 # every claim line is still followable with xread.
                 out.append("%*d- %s" % (lineno_width, line, ctx[line]))
+        # Matches past the store cap whose text was never seen can't be
+        # called "similar"; they get their own marker.
+        unexamined = entry.get("unexamined", 0)
+        hidden -= unexamined
         if hidden:
             distinct = 0 if no_collapse else unshown_clusters(entry, shown)
             if no_collapse:
@@ -346,6 +392,9 @@ def render(ranked, files, ctx_radius, cap, nfiles, counts_only, files_only,
                 any_distinct = True
             else:
                 out.append("(+%d more similar)" % hidden)
+        if unexamined:
+            out.append("(+%d more not examined: past the per-file store "
+                       "cap; --no-collapse lists every match)" % unexamined)
     if len(ranked) > len(kept):
         out.append("")
         out += _dropped_files_note(ranked, kept, files)
@@ -519,7 +568,8 @@ def main(argv=None):
 
     try:
         weights, extra = load_config(args.config)
-        files, rg_errors = run_rg(args.rg, tail, store_all=args.plain)
+        files, rg_errors = run_rg(args.rg, tail,
+                                  store_all=args.plain or args.no_collapse)
     except SgrepError as exc:
         print("sgrep: %s" % exc, file=sys.stderr)
         return 2

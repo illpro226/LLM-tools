@@ -1,8 +1,8 @@
 # ISS — sgrep's per-file store cap hides distinct matches and context, even at --max-tokens 0
 
-Status: open
+Status: resolved
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 Severity: bug (and invariant violation: degradation not announced)
 
 ## What broke
@@ -73,3 +73,5 @@ lift the cap the way `--plain` does.
 ## What changed
 
 Nothing yet. Filed from the 2026-10-29 sgrep/repomap audit.
+
+Resolved: new-cluster exemplars stored past the cap, unexamined matches announced, context kept per stored match, --no-collapse stores all, sgrep v0.8.0
