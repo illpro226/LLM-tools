@@ -1,5 +1,18 @@
 # codediff Changelog
 
+- 2026-10-29: v0.6.8 - **Decorators and nested-class methods are attributed.**
+  repoindex starts a span at the `def`, so an added `@functools.lru_cache`
+  sat outside every symbol and read as `module-level code changed`; it now
+  reports as `~ beta()  decorator added: @functools.lru_cache` (API changes
+  for a public symbol, Behavior otherwise). repoindex extracts one level of
+  methods, so a signature change to `Outer.Inner.m` read as `~ Outer  body
+  changed`, identical to a body edit. Defs nested deeper are now read from
+  indentation inside the changed class (a heuristic over the source, like
+  header text — not a second parser, ADR-001): their signature changes,
+  additions and removals are reported by qualified name, and a body edit
+  wholly inside one names it (`~ Outer.Inner.m()  body changed`). 4 new
+  tests (94 total) (known-issue
+  codediff-python-decorator-and-nested-class-misattributed).
 - 2026-10-29: v0.6.7 - **A move is reported, and a changed file never
   summarizes as nothing.** Swapping two unchanged functions, or two unchanged
   markdown sections, printed no section at all: pairing by name found

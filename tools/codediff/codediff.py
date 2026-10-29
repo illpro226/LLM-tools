@@ -45,7 +45,7 @@ try:
 except ImportError:  # pragma: no cover - Python < 3.11
     tomllib = None
 
-__version__ = "0.6.7"
+__version__ = "0.6.8"
 
 # ADR-007: the token cap is on by default. A pre-commit summary is read
 # while the context already holds the work that produced the diff, so it
@@ -694,6 +694,8 @@ def analyze_file(entry, before_src, after_src, extract, lang, out):
             return
     b_lines = _split_lines(before_src)
     a_lines = _split_lines(after_src)
+    _attach_decorators(ef_b, b_lines, lang)
+    _attach_decorators(ef_a, a_lines, lang)
     before = {_local(s.qualname): s for s in ef_b.symbols}
     after = {_local(s.qualname): s for s in ef_a.symbols}
 
@@ -747,8 +749,18 @@ def analyze_file(entry, before_src, after_src, extract, lang, out):
         add("removed", "- %s%s" % (_display(name, sym), suffix),
             sym.line_start, public=sym.exported)
 
+    def same(n):
+        return (before[n].decorators == after[n].decorators
+                and _norm(_body_lines(b_lines, before[n]))
+                == _norm(_body_lines(a_lines, after[n])))
+
     for name in common:
         sb, sa = before[name], after[name]
+        deco = _decorator_delta(sb.decorators, sa.decorators)
+        if deco:
+            public = sa.exported or sb.exported
+            add("api" if public else "behavior", "~ %s  %s"
+                % (_display(name, sa), deco), sa.deco_start, public=public)
         if _norm(_body_lines(b_lines, sb)) == _norm(_body_lines(a_lines, sa)):
             continue
         if sa.kind == "const":
@@ -780,14 +792,20 @@ def analyze_file(entry, before_src, after_src, extract, lang, out):
                        == _norm(_body_lines(a_lines, sa)[skip_a:]))
         if sig_changed and header_only:
             continue
+        owner, at = name, None
+        if lang == "python" and sa.kind == "class":
+            hit = _nested_changes(name, sb, sa, b_lines, a_lines,
+                                  set(before) | set(after), add)
+            if hit is None:
+                continue
+            owner, at = hit
         details, line = _body_details(b_lines, a_lines, ef_b, ef_a, sb, sa)
-        add("behavior", "~ %s  %s" % (_display(name, sa),
-                                      ", ".join(details) if details
+        line = at or line
+        shown = _display(name, sa) if owner == name else owner + "()"
+        add("behavior", "~ %s  %s" % (shown, ", ".join(details) if details
                                       else "body changed"), line)
 
-    unchanged = [n for n in common
-                 if _norm(_body_lines(b_lines, before[n]))
-                 == _norm(_body_lines(a_lines, after[n]))]
+    unchanged = [n for n in common if same(n)]
     for name in _moved(unchanged, lambda n: before[n].line_start,
                        lambda n: after[n].line_start,
                        lambda n, p: n.startswith(p + ".")):
@@ -797,6 +815,140 @@ def analyze_file(entry, before_src, after_src, extract, lang, out):
     line = _module_level_change(b_lines, a_lines, ef_b, ef_a, lang)
     if line:
         add("behavior", "~ module-level code changed", line)
+
+
+_PY_DEF_RE = re.compile(r"^(\s*)(?:async\s+)?(def|class)\s+(\w+)")
+
+
+def _attach_decorators(ef, lines, lang):
+    """`decorators` (stripped `@...` lines just above the header) and
+    `deco_start` on every symbol. repoindex starts a span at the `def`, so
+    an added `@functools.lru_cache` sat outside every symbol and read as
+    `module-level code changed`, though it changes what `beta` is."""
+    for sym in ef.symbols:
+        deco, i = [], sym.line_start - 2
+        if lang in ("python", "javascript", "typescript"):
+            while i >= 0 and lines[i].strip().startswith("@"):
+                deco.insert(0, lines[i].strip())
+                i -= 1
+        sym.decorators = deco
+        sym.deco_start = i + 2
+
+
+def _decorator_delta(old, new):
+    """'decorator added: @x, decorator removed: @y', or '' when equal."""
+    if old == new:
+        return ""
+    parts = ["decorator added: " + d for d in new if d not in old]
+    parts += ["decorator removed: " + d for d in old if d not in new]
+    return ", ".join(parts) or "decorators reordered"
+
+
+class _At:
+    """A symbol-shaped line anchor for the header helpers."""
+    def __init__(self, line_start):
+        self.line_start = line_start
+
+
+def _py_owners(lines, sym, name):
+    """{line: (owner, is_header)} over a Python symbol's span, plus
+    {owner: (header line, kind)} for every def/class nested in it.
+
+    repoindex extracts one level of methods, so `Outer.Inner.m` does not
+    exist as a symbol and every change inside it fell to `Outer`. Nesting
+    is read from indentation, the way header text already is: a heuristic
+    over source the tool holds, not a second parser (ADR-001)."""
+    owners, headers, stack = {}, {}, []
+    pending = 0  # header lines still to come (multi-line signatures)
+    for n in range(sym.line_start + 1, sym.line_end + 1):
+        text = lines[n - 1]
+        if not text.strip():
+            continue
+        if pending:
+            owners[n] = (stack[-1][1], True)
+            pending -= 1
+            continue
+        indent = len(text) - len(text.lstrip())
+        while stack and indent <= stack[-1][0]:
+            stack.pop()
+        m = _PY_DEF_RE.match(text)
+        if m:
+            qual = (stack[-1][1] if stack else name) + "." + m.group(3)
+            stack.append((indent, qual))
+            headers.setdefault(qual, (n, "method" if m.group(2) == "def"
+                                      else "class"))
+            owners[n] = (qual, True)
+            pending = _sig_line_count(lines, _At(n)) - 1
+        else:
+            owners[n] = (stack[-1][1] if stack else name, False)
+    return owners, headers
+
+
+def _nested_changes(name, sb, sa, b_lines, a_lines, extracted, add):
+    """Report changes to defs nested deeper than repoindex extracts, and
+    return (owner, line) for the rest of the change: a nested qualname and
+    its header line when all of it sits inside one such def, (`name`, None)
+    when it is spread out or touches an extracted child, None when nothing
+    is left to report."""
+    own_b, hdr_b = _py_owners(b_lines, sb, name)
+    own_a, hdr_a = _py_owners(a_lines, sa, name)
+
+    def nested(q):
+        return q != name and q not in extracted
+
+    public = sa.exported or sb.exported
+    reported = set()
+    for q in sorted(set(hdr_b) | set(hdr_a)):
+        if not nested(q):
+            continue
+        leaf_public = public and not any(
+            p.startswith("_") for p in q.split(".")[1:])
+        if q not in hdr_b:
+            add("api" if leaf_public else "behavior", "+ %s() (%s)"
+                % (q, hdr_a[q][1]), hdr_a[q][0], public=leaf_public)
+            reported.add(q)
+            continue
+        if q not in hdr_a:
+            add("removed", "- %s() (%s)" % (q, hdr_b[q][1]), hdr_b[q][0],
+                public=leaf_public)
+            reported.add(q)
+            continue
+        sig_b = _signature(b_lines, _At(hdr_b[q][0]), "python")
+        sig_a = _signature(a_lines, _At(hdr_a[q][0]), "python")
+        if sig_b == sig_a:
+            continue
+        reported.add(q)
+        if _mask_literals(sig_b) != _mask_literals(sig_a):
+            add("api" if leaf_public else "behavior", "~ %s()  %s → %s"
+                % (q, sig_b, sig_a), hdr_a[q][0], public=leaf_public)
+        else:
+            pairs = _literal_pairs(sig_b, sig_a) or [(sig_b, sig_a)]
+            for old, new in pairs[:3]:
+                add("behavior", "~ %s()  default %s → %s" % (q, old, new),
+                    hdr_a[q][0])
+    left = set()
+    nb = [l.strip() for l in b_lines[sb.line_start:sb.line_end]]
+    na = [l.strip() for l in a_lines[sa.line_start:sa.line_end]]
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
+            a=nb, b=na, autojunk=False).get_opcodes():
+        if tag == "equal":
+            continue
+        for own, lo, hi, base in ((own_b, i1, i2, sb), (own_a, j1, j2, sa)):
+            for k in range(lo, hi):
+                hit = own.get(base.line_start + 1 + k)
+                if hit is None:
+                    continue
+                q, is_header = hit
+                if q in reported and (is_header or q not in hdr_b
+                                      or q not in hdr_a):
+                    continue
+                left.add(q if nested(q) else name)
+    if not left:
+        return None
+    if len(left) == 1:
+        q = left.pop()
+        return q, hdr_a[q][0] if q in hdr_a else None
+    return name, None
 
 
 def _moved(names, pos_b, pos_a, inside):
@@ -831,7 +983,8 @@ def _module_level_change(b_lines, a_lines, ef_b, ef_a, lang):
     not behavior, and imports are reported with the code that uses them.
     """
     def spans(ef):
-        return [(s.line_start, s.line_end) for s in ef.symbols]
+        return [(getattr(s, "deco_start", s.line_start), s.line_end)
+                for s in ef.symbols]
 
     def outside(lines, lo, hi, sp):
         imp_re = _IMPORT_LINE.get(lang)

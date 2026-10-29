@@ -886,3 +886,67 @@ def test_changed_file_with_no_entry_still_gets_a_line(tmp_path):
                                    "tests", "mechanical") for e in doc[sec]]
     assert texts == ["~ changed outside every analyzed symbol (imports, "
                      "comments or blank lines)"]
+
+
+DECO_PY = ('import functools\n'
+           '\n'
+           '\n'
+           'def alpha(x):\n'
+           '    """Doc."""\n'
+           '    return x + 1\n'
+           '\n'
+           '\n'
+           'def beta(y, z=2):\n'
+           '    return y * z\n'
+           '\n'
+           '\n'
+           'class Outer:\n'
+           '    class Inner:\n'
+           '        def m(self, a):\n'
+           '            return a\n'
+           '\n'
+           '    def run(self):\n'
+           '        return 2\n')
+
+
+def _deco_change(tmp_path, old, new):
+    work = _tiny_repo(tmp_path, {"lib.py": DECO_PY})
+    _commit(work, {"lib.py": DECO_PY.replace(old, new)})
+    return run_json(work, "--no-update", "HEAD~1..HEAD")
+
+
+def test_added_decorator_is_attributed_to_its_function(tmp_path):
+    """The decorator line sat above the `def`, outside every span, and read
+    as `module-level code changed`."""
+    doc = _deco_change(tmp_path, "def beta(",
+                       "@functools.lru_cache\ndef beta(")
+    assert [(e["text"], e["line"]) for e in doc["api"]] == [
+        ("~ beta()  decorator added: @functools.lru_cache", 9)]
+    assert doc["behavior"] == []
+
+
+def test_nested_class_method_signature_is_an_api_change(tmp_path):
+    """`Outer.Inner.m` is not extracted, so its signature change read as
+    `~ Outer  body changed`, the same line as a body-only edit."""
+    doc = _deco_change(tmp_path, "def m(self, a):", "def m(self, a, b=0):")
+    assert [e["text"] for e in doc["api"]] == [
+        "~ Outer.Inner.m()  def m(self, a): → def m(self, a, b=0):"]
+    assert doc["behavior"] == []
+    assert any("public API" in str(f) for f in doc["risk_flags"])
+
+
+def test_nested_class_method_body_edit_names_the_method(tmp_path):
+    doc = _deco_change(tmp_path, "            return a\n",
+                       "            return a * 2\n")
+    assert [(e["text"], e["line"]) for e in doc["behavior"]] == [
+        ("~ Outer.Inner.m()  body changed", 15)]
+    assert doc["api"] == []
+
+
+def test_nested_method_added_is_listed(tmp_path):
+    doc = _deco_change(tmp_path, "            return a\n",
+                       "            return a\n\n"
+                       "        def n(self):\n            return 0\n")
+    assert [e["text"] for e in doc["api"]] == [
+        "+ Outer.Inner.n() (method)"]
+    assert doc["behavior"] == []
