@@ -1,8 +1,8 @@
 # ISS — mcp: one hung tool call wedges the server, ignores cancel and stdin EOF, and orphans the child
 
-Status: open
+Status: resolved
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 Severity: bug (mcp v0.1.1)
 
 ## What broke
@@ -49,3 +49,5 @@ server.py:132: `subprocess.run(...)` has no `timeout`, and the loop reads
 stdin only between calls (:244).
 
 ## What changed
+
+Resolved: 60 s per-call limit kills the child and returns its partial output with isError (mcp/DECISIONS.md); cancel/EOF during a call and orphan-on-server-kill remain bounded by the limit only, mcp v0.1.2.

@@ -187,10 +187,12 @@ def test_cwd_argument_runs_the_tool_there(session, tmp_path):
 def test_build_argv_mapping():
     assert server.build_argv("sgrep", {
         "pattern": "x", "type": ["py", "md"], "word": True,
-        "fixed_strings": False}) == ["-w", "-t", "py", "-t", "md", "--", "x"]
+        "fixed_strings": False}) == ["-w", "--type=py", "--type=md", "--", "x"]
     assert server.build_argv("gitbrief", {"view": "pr", "args": ["main"],
                                           "max_tokens": 0}) == [
-        "pr", "--max-tokens", "0", "main"]
+        "pr", "--max-tokens=0", "--", "main"]
+    assert server.build_argv("gitbrief", {"view": "log", "n": 5}) == [
+        "log", "-n5"]
 
 
 # --- error paths ------------------------------------------------------------
@@ -205,16 +207,16 @@ def test_cli_failure_returns_its_own_text_with_is_error(session, tmp_path):
 
 
 def test_cli_usage_error_is_passed_through(session):
-    result = session.call("xread", {"files": ["AGENTS.md"], "top": "many"})
+    result = session.call("xread", {"files": ["AGENTS.md"], "lines": "x-y"})
     assert result["isError"] is True
-    assert "invalid int value" in result["content"][0]["text"]
+    assert "bad --lines 'x-y'" in result["content"][0]["text"]
 
 
 def test_gitbrief_log_flags_only_work_with_view_log(session):
     # n/grep/author are `gitbrief log` flags; the adapter adds no routing,
     # so outside view "log" the CLI's own usage error comes back.
     assert session.call("gitbrief", {"view": "log", "n": 2})["isError"] is False
-    expected, code = cli("gitbrief", "-n", "3")
+    expected, code = cli("gitbrief", "-n3")
     assert code != 0
     result = session.call("gitbrief", {"n": 3})
     assert result["isError"] is True
@@ -256,6 +258,96 @@ def test_handle_line_batch_and_invalid():
     assert server.handle_line("[]")["error"]["code"] == -32600
     assert server.handle_line('{"id": 3}')["error"]["code"] == -32600
     assert server.handle_line('{"id": 3, "result": {}}') is None
+
+
+def test_malformed_params_get_errors_and_the_server_keeps_serving(session):
+    # each of these used to raise out of handle() and end the process
+    assert session.request("initialize", "x")["error"]["code"] == -32602
+    assert session.request("tools/call", [1])["error"]["code"] == -32602
+    for name in (["x"], {}, "\ud800"):
+        reply = session.request("tools/call", {"name": name, "arguments": {}})
+        assert reply["error"]["code"] == -32602
+    for args in ({"files": ["a\x00b"]}, {"files": ["a"], "cwd": "a\x00b"}):
+        assert session.call("xread", args)["isError"] is True
+    assert session.request("ping")["result"] == {}
+
+
+@pytest.mark.parametrize("name,arguments", [
+    ("sgrep", {"pattern": "PROTOCOL_VERSIONS", "paths": ["mcp"],
+               "ignore_case": 1}),
+    ("sgrep", {"pattern": "x", "files_only": "false"}),
+    ("xread", {"files": ["mcp/server.py"], "lines": "20-22", "scope": "true"}),
+    ("xread", {"files": ["mcp/server.py"], "headings": 0}),
+    ("xread", {"files": ["mcp/server.py"], "query": ["a", "b"]}),
+    ("xread", {"files": "mcp/server.py"}),
+    ("xread", {"files": [1]}),
+    ("xread", {"files": ["a"], "top": True}),
+    ("gitbrief", {"view": "show", "args": "AGENTS.md"}),
+    ("gitbrief", {"view": "blame"}),
+])
+def test_wrong_argument_types_are_rejected(session, name, arguments):
+    reply = session.request("tools/call", {"name": name,
+                                           "arguments": arguments})
+    assert reply["error"]["code"] == -32602, reply
+
+
+def test_non_object_arguments_are_rejected(session):
+    for arguments in ("", [], 0):
+        reply = session.request("tools/call", {"name": "gitbrief",
+                                               "arguments": arguments})
+        assert reply["error"]["code"] == -32602
+
+
+def test_option_values_starting_with_dash_reach_the_cli(session):
+    result = session.call("xread", {"files": ["mcp/server.py"],
+                                    "query": "-flags"})
+    expected, _ = cli("xread", "--query=-flags", "mcp/server.py")
+    assert result["content"][0]["text"] == expected
+    assert "expected one argument" not in expected
+    assert session.call("xread", {"files": ["mcp/server.py"],
+                                  "symbol": ["-x"]})["isError"] is True
+    log = session.call("gitbrief", {"view": "log", "grep": "-fix", "n": 2})
+    assert log["isError"] is False, log
+
+
+def test_gitbrief_args_are_positionals(session, tmp_path):
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "-x.md").write_text("a\n", encoding="utf-8")
+    subprocess.run(["git", "add", "--", "-x.md"], cwd=tmp_path, check=True)
+    subprocess.run(git + ["commit", "-qm", "i"], cwd=tmp_path, check=True)
+    (tmp_path / "-x.md").write_text("a\nb\n", encoding="utf-8")
+    expected, code = cli("gitbrief", "show", "--", "-x.md", cwd=str(tmp_path))
+    assert code == 0 and "-x.md" in expected
+    for view in ("show", "hunks"):
+        result = session.call("gitbrief", {"view": view, "args": ["-x.md"],
+                                           "cwd": str(tmp_path)})
+        assert result["isError"] is False, result
+        assert "-x.md" in result["content"][0]["text"]
+    shown = session.call("gitbrief", {"view": "show", "args": ["-x.md"],
+                                      "cwd": str(tmp_path)})
+    assert shown["content"][0]["text"] == expected
+    # args can no longer smuggle in flags the schema does not offer
+    helped = session.call("gitbrief", {"view": "pr", "args": ["-h"]})
+    assert "show this help message" not in helped["content"][0]["text"]
+
+
+def test_hung_call_is_killed_with_its_partial_output(tmp_path, monkeypatch):
+    fake = tmp_path / "tools" / "xread"
+    fake.mkdir(parents=True)
+    (fake / "xread.py").write_text(
+        "import sys, time\n"
+        "sys.stdout.write('partial\\n'); sys.stdout.flush()\n"
+        "time.sleep(60)\n", encoding="utf-8")
+    monkeypatch.setattr(server, "ROOT", str(tmp_path))
+    monkeypatch.setattr(server, "CALL_TIMEOUT", 1)
+    reply = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                           "params": {"name": "xread",
+                                      "arguments": {"files": ["a"]}}})
+    result = reply["result"]
+    assert result["isError"] is True
+    text = result["content"][0]["text"].replace("\r\n", "\n")
+    assert text == "partial\nmcp: xread killed after 1s\n"
 
 
 # --- budget -----------------------------------------------------------------

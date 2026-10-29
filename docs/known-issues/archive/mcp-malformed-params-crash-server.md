@@ -1,8 +1,8 @@
 # ISS — mcp: malformed params, an unhashable tool name or a NUL byte kill the server
 
-Status: open
+Status: resolved
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 Severity: bug (mcp v0.1.1)
 
 ## What broke
@@ -40,3 +40,5 @@ is a string. `_call` catches only `OSError`, but `subprocess` raises
 `ValueError` for an embedded NUL in argv or cwd.
 
 ## What changed
+
+Resolved: params/arguments/name are type-checked (-32602), NUL bytes and any handler exception answered instead of raised, mcp v0.1.2.

@@ -1,8 +1,8 @@
 # ISS — mcp: option values that start with `-` cannot be sent, though the CLI accepts them
 
-Status: open
+Status: resolved
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 Severity: bug, a CLI-parity break (mcp v0.1.1; ADR 0004 says "behavior differences between the CLI and the MCP surface are bugs")
 
 ## What broke
@@ -42,3 +42,5 @@ options as `--flag=value` would do it; the short ones (`-t`, `-g`, `-C`,
 server.py:107 builds `[flag, str(value)]`, two argv items.
 
 ## What changed
+
+Resolved: option values are one argv item (--flag=value, -n5), mcp v0.1.2.

@@ -1,8 +1,8 @@
 # ISS — mcp: argument types are never checked, so a wrong type silently changes the CLI call
 
-Status: open
+Status: resolved
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 Severity: bug (mcp v0.1.1)
 
 ## What broke
@@ -41,3 +41,5 @@ any list as a repeated flag. `build_argv` iterates the gitbrief `args` value
 whatever its type.
 
 ## What changed
+
+Resolved: _check_args enforces each property type and the view enum (-32602), mcp v0.1.2.
