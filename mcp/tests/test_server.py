@@ -1,0 +1,253 @@
+"""Tests for the MCP adapter: protocol handshake, CLI parity, errors, budget."""
+
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MCP_DIR = os.path.dirname(HERE)
+ROOT = os.path.dirname(MCP_DIR)
+SERVER = os.path.join(MCP_DIR, "server.py")
+sys.path.insert(0, MCP_DIR)
+
+import server  # noqa: E402
+
+# tools/list rides in every request; ADR 0004 asks for "well under ~1k".
+SCHEMA_TOKEN_BUDGET = 800
+
+
+@pytest.fixture
+def data_file(tmp_path):
+    path = tmp_path / "data.json"
+    path.write_text(json.dumps({"name": "x", "items": [{"id": 1}, {"id": 2}]}),
+                    encoding="utf-8")
+    return str(path)
+
+
+class Session:
+    """A live server subprocess spoken to one JSON-RPC line at a time."""
+
+    def __init__(self, cwd=ROOT):
+        self.proc = subprocess.Popen(
+            [sys.executable, SERVER], cwd=cwd, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.next_id = 0
+
+    def send(self, message):
+        self.proc.stdin.write(json.dumps(message).encode("utf-8") + b"\n")
+        self.proc.stdin.flush()
+
+    def request(self, method, params=None):
+        self.next_id += 1
+        message = {"jsonrpc": "2.0", "id": self.next_id, "method": method}
+        if params is not None:
+            message["params"] = params
+        self.send(message)
+        reply = json.loads(self.proc.stdout.readline())
+        assert reply["id"] == self.next_id
+        return reply
+
+    def call(self, name, arguments):
+        return self.request("tools/call",
+                            {"name": name, "arguments": arguments})["result"]
+
+    def close(self):
+        if self.proc.stdin.closed:
+            return b""
+        self.proc.stdin.close()
+        rest = self.proc.stdout.read()
+        self.proc.wait(timeout=10)
+        self.proc.stdout.close()
+        self.proc.stderr.close()
+        return rest
+
+
+@pytest.fixture
+def session():
+    s = Session()
+    s.request("initialize", {"protocolVersion": "2025-06-18",
+                             "capabilities": {},
+                             "clientInfo": {"name": "test", "version": "0"}})
+    s.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    yield s
+    s.close()
+
+
+def cli(name, *argv, cwd=ROOT):
+    proc = subprocess.run(
+        [sys.executable, os.path.join(ROOT, "tools", name, name + ".py")]
+        + list(argv), cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True)
+    out = proc.stdout + (proc.stderr if proc.returncode else b"")
+    return out.decode("utf-8", "replace"), proc.returncode
+
+
+# --- handshake -------------------------------------------------------------
+
+def test_initialize_echoes_a_supported_version():
+    s = Session()
+    reply = s.request("initialize", {"protocolVersion": "2024-11-05"})
+    assert reply["result"]["protocolVersion"] == "2024-11-05"
+    assert reply["result"]["capabilities"] == {"tools": {}}
+    assert reply["result"]["serverInfo"]["name"] == "llm-tools"
+    s.close()
+
+
+def test_initialize_offers_latest_for_an_unknown_version():
+    s = Session()
+    reply = s.request("initialize", {"protocolVersion": "1999-01-01"})
+    assert reply["result"]["protocolVersion"] == server.PROTOCOL_VERSIONS[0]
+    s.close()
+
+
+def test_handshake_lists_and_calls_all_four(session, data_file):
+    tools = session.request("tools/list")["result"]["tools"]
+    assert [t["name"] for t in tools] == ["xread", "sgrep", "structo",
+                                          "gitbrief"]
+    calls = {
+        "xread": {"files": ["mcp/server.py"], "headings": True},
+        "sgrep": {"pattern": "PROTOCOL_VERSIONS", "paths": ["mcp"],
+                  "files_only": True},
+        "structo": {"file": data_file},
+        "gitbrief": {"view": "log", "n": 2},
+    }
+    for name, arguments in calls.items():
+        result = session.call(name, arguments)
+        assert result["isError"] is False, (name, result)
+        assert result["content"][0]["type"] == "text"
+        assert result["content"][0]["text"].strip(), name
+
+
+def test_ping_and_notifications_get_no_extra_output(session):
+    assert session.request("ping")["result"] == {}
+    session.send({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                  "params": {"requestId": 99}})
+    assert session.request("ping")["result"] == {}  # ids still line up
+    assert session.close() == b""
+
+
+# --- parity: MCP text == direct CLI stdout ----------------------------------
+
+PARITY = [
+    ("xread", {"files": ["mcp/server.py"], "symbol": ["build_argv"]},
+     ["--symbol", "build_argv", "mcp/server.py"]),
+    ("xread", {"files": ["AGENTS.md"], "query": "environment", "top": 1,
+               "max_tokens": 80},
+     ["--query", "environment", "--top", "1", "--max-tokens", "80",
+      "AGENTS.md"]),
+    ("sgrep", {"pattern": "def ", "paths": ["mcp"], "ignore_case": True,
+               "glob": ["*.py"], "context": 1, "max_tokens": 200},
+     ["-i", "-g", "*.py", "-C", "1", "--max-tokens", "200", "def ", "mcp"]),
+    ("sgrep", {"pattern": "-32601", "paths": ["mcp/server.py"],
+               "counts_only": True},
+     ["--counts-only", "--", "-32601", "mcp/server.py"]),
+    ("gitbrief", {}, []),
+    ("gitbrief", {"view": "log", "n": 3, "max_tokens": 100},
+     ["log", "-n", "3", "--max-tokens", "100"]),
+    ("gitbrief", {"view": "show", "args": ["AGENTS.md"]},
+     ["show", "AGENTS.md"]),
+    ("gitbrief", {"view": "show", "args": ["no/such/file"]},
+     ["show", "no/such/file"]),
+]
+
+
+@pytest.mark.parametrize("name,arguments,argv", PARITY,
+                         ids=[p[0] + "-" + str(i) for i, p in
+                              enumerate(PARITY)])
+def test_parity_with_cli(session, name, arguments, argv):
+    expected, code = cli(name, *argv)
+    result = session.call(name, arguments)
+    assert result["isError"] is (code != 0)
+    assert result["content"][0]["text"] == expected
+
+
+def test_structo_parity_with_flags(session, data_file):
+    arguments = {"file": data_file, "path": "items", "sample": 1}
+    expected, _ = cli("structo", "--path", "items", "--sample", "1",
+                      data_file)
+    assert session.call("structo", arguments)["content"][0]["text"] == expected
+    raw, _ = cli("structo", "--path", "name", "--raw", data_file)
+    result = session.call("structo", {"file": data_file, "path": "name",
+                                      "raw": True})
+    assert result["content"][0]["text"] == raw  # CRLF on Windows, verbatim
+    assert raw.strip() == "x"
+
+
+def test_cwd_argument_runs_the_tool_there(session, tmp_path):
+    (tmp_path / "only_here.md").write_text("# Only here\n", encoding="utf-8")
+    expected, _ = cli("xread", "only_here.md", cwd=str(tmp_path))
+    result = session.call("xread", {"files": ["only_here.md"],
+                                    "cwd": str(tmp_path)})
+    assert result["isError"] is False
+    assert result["content"][0]["text"] == expected
+
+
+def test_build_argv_mapping():
+    assert server.build_argv("sgrep", {
+        "pattern": "x", "type": ["py", "md"], "word": True,
+        "fixed_strings": False}) == ["-w", "-t", "py", "-t", "md", "--", "x"]
+    assert server.build_argv("gitbrief", {"view": "pr", "args": ["main"],
+                                          "max_tokens": 0}) == [
+        "pr", "--max-tokens", "0", "main"]
+
+
+# --- error paths ------------------------------------------------------------
+
+def test_cli_failure_returns_its_own_text_with_is_error(session, tmp_path):
+    missing = str(tmp_path / "nope.json")
+    expected, code = cli("structo", missing)  # its stdout + stderr
+    assert code != 0 and "nope.json" in expected
+    result = session.call("structo", {"file": missing})
+    assert result["isError"] is True
+    assert result["content"][0]["text"] == expected
+
+
+def test_cli_usage_error_is_passed_through(session):
+    result = session.call("xread", {"files": ["AGENTS.md"], "top": "many"})
+    assert result["isError"] is True
+    assert "invalid int value" in result["content"][0]["text"]
+
+
+def test_missing_cwd_is_a_tool_error(session, tmp_path):
+    result = session.call("xread", {"files": ["a"],
+                                    "cwd": str(tmp_path / "absent")})
+    assert result["isError"] is True
+
+
+def test_protocol_errors(session):
+    unknown = session.request("tools/call", {"name": "repomap",
+                                             "arguments": {}})
+    assert unknown["error"]["code"] == -32602
+    extra = session.request("tools/call", {"name": "xread",
+                                           "arguments": {"files": ["a"],
+                                                         "bogus": 1}})
+    assert extra["error"]["code"] == -32602
+    assert "bogus" in extra["error"]["message"]
+    missing = session.request("tools/call", {"name": "sgrep",
+                                             "arguments": {}})
+    assert missing["error"]["code"] == -32602
+    assert session.request("resources/list")["error"]["code"] == -32601
+    session.proc.stdin.write(b"{not json\n")
+    session.proc.stdin.flush()
+    parse = json.loads(session.proc.stdout.readline())
+    assert parse["error"]["code"] == -32700 and parse["id"] is None
+
+
+def test_handle_line_batch_and_invalid():
+    replies = server.handle_line(json.dumps([
+        {"jsonrpc": "2.0", "id": 1, "method": "ping"},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"}]))
+    assert replies == [{"jsonrpc": "2.0", "id": 1, "result": {}}]
+    assert server.handle_line("[]")["error"]["code"] == -32600
+    assert server.handle_line('{"id": 3}')["error"]["code"] == -32600
+    assert server.handle_line('{"id": 3, "result": {}}') is None
+
+
+# --- budget -----------------------------------------------------------------
+
+def test_schema_token_budget():
+    # tokq's heuristic estimator (bytes/3.7), on tools/list as it is sent
+    size = len(json.dumps(server.TOOLS).encode("utf-8"))
+    assert size / 3.7 < SCHEMA_TOKEN_BUDGET, size / 3.7
