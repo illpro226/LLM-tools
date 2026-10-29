@@ -31,7 +31,7 @@ status: python scripts/check_status.py .
 env:    python scripts/check_env.py .
 ```
 
-`test_all.py` runs all nine suites (`--archived` adds rq/testmap). One tool:
+`test_all.py` runs all nine suites plus `mcp/` (`--archived` adds rq/testmap). One tool:
 `cd tools/<name>` then `python -m pytest`; archived ones from `archive/<name>/`. `--help`
 carries the current flags, so they are not restated anywhere.
 
@@ -45,6 +45,9 @@ carries the current flags, so they are not restated anywhere.
 - The tools are on PATH via shims in `bin/` — `.cmd` for cmd/PowerShell,
   extensionless `sh` for Git Bash/WSL (new shells only). If a name is not
   recognised, run `python tools/<name>/<name>.py` from this repo.
+- **MCP-capable agents:** `mcp/server.py` serves `xread`/`sgrep`/`structo`/
+  `gitbrief` as MCP tools (`docs/decisions/0004`); register it by absolute
+  path — `mcp/README.md`.
 - **The remote is public.** `github.com/illpro226/LLM-tools`, public since
   2026-08-07 — treat anything committed here as published.
 
