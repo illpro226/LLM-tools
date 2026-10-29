@@ -1,9 +1,9 @@
 # ISS — codediff reports every JS/TS/Go function-body edit as "module-level code changed"
 
-Status: open
+Status: resolved
 Severity: bug
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -68,3 +68,5 @@ which is how this went unnoticed.
 ## What changed
 
 Nothing yet. Filed from the gitbrief/codediff audit (2026-10-29).
+
+Resolved: codediff widens a one-line JS/TS/Go span to the declaration's closing brace (`_fix_spans`/`_brace_end`), so body edits report as `~ greet()`, `~ Box.open()`, `~ Add()`; the root cause stays in repoindex (repoindex-js-ts-go-symbol-spans-are-one-line) and the widening is skipped once repoindex returns real spans; regression test `test_brace_language_body_edit_names_its_symbol`, codediff v0.6.6.

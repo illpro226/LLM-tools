@@ -45,7 +45,7 @@ try:
 except ImportError:  # pragma: no cover - Python < 3.11
     tomllib = None
 
-__version__ = "0.6.5"
+__version__ = "0.6.6"
 
 # ADR-007: the token cap is on by default. A pre-commit summary is read
 # while the context already holds the work that produced the diff, so it
@@ -311,6 +311,74 @@ def _content(rev, path, root):
 
 def _local(qualname):
     return qualname.split("::", 1)[1] if "::" in qualname else qualname
+
+
+_BRACE_LANGS = ("javascript", "typescript", "go")
+
+
+def _fix_spans(ef, src, lang):
+    """Widen one-line JS/TS/Go symbol spans to the closing brace.
+
+    repoindex reports `line_end == line_start` for these languages, so a
+    body line sat inside no span: every body edit in a named function read
+    as `module-level code changed`. A span repoindex already widened is
+    left alone."""
+    if lang not in _BRACE_LANGS:
+        return
+    starts = None
+    for sym in ef.symbols:
+        if sym.line_end != sym.line_start:
+            continue
+        if starts is None:
+            starts = [0]
+            for m in _NEWLINE.finditer(src):
+                starts.append(m.end())
+        if sym.line_start - 1 < len(starts):
+            sym.line_end = _brace_end(src, starts[sym.line_start - 1],
+                                      sym.line_start, lang)
+
+
+def _brace_end(src, i, line, lang):
+    """Line of the `}` closing the first top-level `{` of a declaration
+    starting at src[i]; `line` (the start) when the header ends first — a
+    `;`, or the end of a line outside every paren, before any `{`."""
+    n, parens, depth, cur = len(src), 0, 0, line
+    while i < n:
+        ch = src[i]
+        nxt = src[i + 1] if i + 1 < n else ""
+        if ch == "\n":
+            if depth == 0 and parens <= 0:
+                return line
+            cur += 1
+        elif ch == "/" and nxt == "/":
+            end = src.find("\n", i)
+            i = n if end == -1 else end
+            continue
+        elif ch == "/" and nxt == "*":
+            end = src.find("*/", i + 2)
+            j = n if end == -1 else end + 2
+            cur += src.count("\n", i, j)
+            i = j
+            continue
+        elif ch in "'\"`":
+            j = _literal_end(src, i, escapes=not (ch == "`" and lang == "go"))
+            cur += src.count("\n", i, j)
+            i = j
+            continue
+        elif ch in "([":
+            parens += 1
+        elif ch in ")]":
+            parens -= 1
+        elif ch == ";" and depth == 0 and parens <= 0:
+            return line
+        elif ch == "{" and (depth or parens <= 0):
+            depth += 1
+        elif ch == "}" and depth:
+            depth -= 1
+            if depth == 0:
+                return cur
+        i += 1
+    return line
 
 
 def _body_lines(lines, sym):
@@ -617,6 +685,8 @@ def analyze_file(entry, before_src, after_src, extract, lang, out):
     # the mechanical check used to parse both sides and then throw them away.
     ef_b = extract(path, before_src, lang)
     ef_a = extract(path, after_src, lang)
+    _fix_spans(ef_b, before_src, lang)
+    _fix_spans(ef_a, after_src, lang)
     if entry["status"] == "M":
         kind = _mechanical_kind(before_src, after_src, ef_b, ef_a, lang)
         if kind:

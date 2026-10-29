@@ -1,5 +1,12 @@
 # codediff Changelog
 
+- 2026-10-29: v0.6.6 - **JS/TS/Go body edits name their symbol.** repoindex
+  reports `line_end == line_start` for these languages, so a body line sat
+  inside no symbol span and every function-body edit read as `module-level
+  code changed`. A one-line span is now widened to the declaration's closing
+  brace (a scanner that skips strings, comments and braces inside parameter
+  types); a span repoindex already widened is left alone. 4 new tests (86
+  total) (known-issue codediff-js-ts-go-body-changes-read-as-module-level).
 - 2026-10-29: v0.6.5 - **A multi-revision spec is rejected.** `HEAD^@` and
   `HEAD^!` made `rev-parse --verify` exit 1 while still printing every
   revision they expand to; only stdout was checked, so the run was labelled

@@ -795,3 +795,45 @@ def test_multi_revision_spec_is_rejected(tmp_path, spec):
     assert proc.returncode == 2, proc.stdout
     assert "unknown revision: %s" % spec.split("..")[0] in proc.stderr
     assert proc.stdout == ""
+
+
+WEB_TS = ('export function greet(name: string): string {\n'
+          '  return "hi " + name;\n'
+          '}\n'
+          'export class Box {\n'
+          '  open(): void {\n'
+          '    console.log("open");\n'
+          '  }\n'
+          '}\n')
+UTIL_GO = ("package util\n\n"
+           "func Add(a int, b int) int {\n"
+           "\treturn a + b\n"
+           "}\n")
+
+
+@pytest.mark.parametrize("rel,src,old,new,want", [
+    ("web.ts", WEB_TS, '"hi "', '"hello "', ['~ greet()  "hi " → "hello "']),
+    ("web.ts", WEB_TS, 'log("open")', 'log("opened")',
+     ['~ Box  "open" → "opened"', '~ Box.open()  "open" → "opened"']),
+    ("util.go", UTIL_GO, "a + b", "a - b", ["~ Add()  body changed"]),
+])
+def test_brace_language_body_edit_names_its_symbol(tmp_path, rel, src, old,
+                                                   new, want):
+    """repoindex gives JS/TS/Go symbols one-line spans, so a body line was
+    inside no symbol and read as `module-level code changed`."""
+    work = _tiny_repo(tmp_path, {rel: src})
+    _commit(work, {rel: src.replace(old, new)})
+    doc = run_json(work, "--no-update", "HEAD~1..HEAD")
+    assert [e["text"] for e in doc["behavior"]] == want
+    assert doc["api"] == []
+
+
+def test_brace_end_skips_braces_in_strings_comments_and_param_types():
+    src = ('function f(o: {a: number}) {\n'
+           '  const s = "}"; // }\n'
+           '  /* } */ return o;\n'
+           '}\n'
+           'export const X = 1;\n')
+    assert codediff._brace_end(src, 0, 1, "typescript") == 4
+    assert codediff._brace_end(src, src.index("export"), 5,
+                               "typescript") == 5
