@@ -30,9 +30,10 @@ the suite.
   runlite and tokq now budget by default (`docs/decisions/0011`);
   `gitbrief show COMMIT`, `structo -` (stdin) and `sgrep --plain` are new;
   `str.splitlines()` line drift is gone from five tools. Each tool's
-  CHANGELOG has the details. One issue stays open on purpose:
-  `bounded-builtin-calls-treated-as-equivalent-to-sgrep` waits on usage
-  data, not code.
+  CHANGELOG has the details. One issue stayed open on purpose:
+  `bounded-builtin-calls-treated-as-equivalent-to-sgrep` waited on usage
+  data. On 2026-10-28 it was closed: 8 of 12 nudged sessions went on to
+  use sgrep, so the Grep nudge stays and no line-count deny was added.
 - 2026-10-21: the three issues filed 2026-10-10..12 are fixed and archived:
   runlite runs `.sh` scripts through Git Bash (v0.7.1); xread, repoindex and
   codediff read Rust symbols (xread v0.7.0, repoindex v0.1.8, codediff v0.6.2;

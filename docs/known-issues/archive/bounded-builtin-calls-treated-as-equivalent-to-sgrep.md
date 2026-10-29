@@ -1,5 +1,40 @@
 # agent treats a guard-hook-*allowed* bounded Grep/Read call as equivalent to using sgrep/xread, when the output shape is still worse
 
+**FIXED 2026-10-28 (guard hook, no code change).** The close condition is
+met, so the nudge stays and the escalation (a line-count deny) is not added.
+From 2026-09-28 to 2026-10-27 the hook logged 12 `nudge_sent` rows. **8 of
+the 12 nudged sessions called `sgrep` afterwards** (in `events.jsonl`,
+same session id). By model:
+
+| model | nudged | sgrep after | any suite tool after | carve-out passes after |
+|---|---|---|---|---|
+| claude-opus-5-5 | 8 | 7 | 8 | 35 |
+| claude-sonnet-5-5 | 2 | 1 | 1 | 0 |
+| claude-opus-4-8 | 2 | 0 | 1 | 7 |
+
+Four of the eight came from sessions that had used sgrep before the nudge,
+so the cleaner test is the other eight, which had no sgrep before it. Four
+of those switched, and each switch came 0–20 seconds after the nudge
+(e311a54f, c7b511a1, fcc97f48 on Opus 5.5; ca9f5097 on Sonnet 5.5). That
+timing points to the nudge as the cause. The comparison group is sessions
+with carve-out passes that never got a nudge. Of those under a Claude 5
+model, 0 of 4 used sgrep, which matches the 0 of 9 recorded before the
+nudge shipped.
+
+Residuals, recorded but not acted on:
+- Opus 4.8 ignored the nudge in both of its sessions. That model is no
+  longer the default, so its result does not justify a deny.
+- The nudge changes which tool comes next, but it does not stop the
+  narrowed Grep calls. 42 carve-out passes came after a nudge, 25 of them
+  in one Opus 5.5 session (e63ffade) that never switched. If that pattern
+  becomes common, the escalation is still the one named below: deny
+  content-mode Grep above a line count. The `head_limit` values seen on
+  passes are mostly 20–25, with a tail up to 200.
+
+Method: a throwaway script, not kept in the repo, joined
+`.savings/carveout-passes.jsonl` to `.savings/events.jsonl` on the session
+id. For each nudge it compared timestamps before and after.
+
 **MITIGATED 2026-09-24 (guard hook).** The log answered the question below.
 From 2026-09-14 to 2026-09-21, `.savings/carveout-passes.jsonl` recorded 9
 carve-out passes under `claude-opus-5` (5x `head_limit`) and `claude-sonnet-5`
