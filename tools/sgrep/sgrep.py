@@ -21,6 +21,7 @@ and the error goes to stderr.
 """
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -28,7 +29,7 @@ import subprocess
 import sys
 import threading
 
-__version__ = "0.7.1"
+__version__ = "0.7.2"
 
 SHOW_ALL_LIMIT = 5    # files with <= this many matching lines show them all
 REPRESENTATIVES = 3   # distinct lines shown when a file exceeds the limit
@@ -118,6 +119,19 @@ def classify(path, extra):
 
 # ----------------------------------------------------------------- parsing
 
+def _rg_text(field):
+    """rg's arbitrary-data object: {"text": ...}, or {"bytes": base64} when
+    the value is not valid UTF-8. Reading only "text" printed every match
+    in a latin-1 file as an empty line; decode with replacement instead."""
+    if "text" in field:
+        return field["text"] or ""
+    try:
+        raw = base64.b64decode(field.get("bytes") or "")
+    except ValueError:
+        return ""
+    return raw.decode("utf-8", errors="replace")
+
+
 def parse_stream(lines, store_all=False):
     """Consume an `rg --json` event stream incrementally.
 
@@ -139,8 +153,8 @@ def parse_stream(lines, store_all=False):
         if kind not in ("match", "context"):
             continue
         data = event["data"]
-        path = data["path"].get("text")
-        if not path:  # non-UTF-8 path (base64 variant): not worth the cost
+        path = _rg_text(data["path"])
+        if not path:
             continue
         # rg echoes the separator of the path it was given, so a directory
         # search yields `dir\file.py` while naming the file yields
@@ -150,7 +164,7 @@ def parse_stream(lines, store_all=False):
         path = path.replace("\\", "/")
         entry = files.setdefault(
             path, {"count": 0, "matches": [], "contexts": {}})
-        text = (data["lines"].get("text") or "").rstrip("\r\n")
+        text = _rg_text(data["lines"]).rstrip("\r\n")
         line = data["line_number"]
         if kind == "match":
             entry["count"] += 1

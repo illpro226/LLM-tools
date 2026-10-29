@@ -728,3 +728,25 @@ def test_unrunnable_rg_is_clean_exit_2(tmp_path, capsys, kind):
     assert code == 2 and out == ""
     assert err.startswith("sgrep: cannot run ripgrep (")
     assert "Traceback" not in err and len(err.strip().splitlines()) == 1
+
+
+def test_non_utf8_line_decodes_with_replacement():
+    """rg sends {"bytes": base64} for a non-UTF-8 line; reading only "text"
+    printed the match as an empty `path:1: ` row."""
+    import base64
+    raw = b"caf" + bytes([0xE9]) + b" alpha" + bytes([10])
+    event = {"type": "match", "data": {
+        "path": {"text": "latin1.txt"}, "line_number": 1,
+        "lines": {"bytes": base64.b64encode(raw).decode()}}}
+    files = sgrep.parse_stream([json.dumps(event)])
+    assert files["latin1.txt"]["matches"] == [(1, "caf" + chr(0xFFFD) +
+                                               " alpha")]
+
+
+@needs_rg
+def test_non_utf8_match_line_shows_text(tmp_path, capsys):
+    f = tmp_path / "latin1.txt"
+    f.write_bytes(b"caf" + bytes([0xE9]) + b" alpha" + bytes([10]))
+    code, out, _ = run(["--rg", RG, "alpha", str(f)], capsys)
+    assert code == 0
+    assert out.splitlines()[1].endswith(": caf" + chr(0xFFFD) + " alpha")

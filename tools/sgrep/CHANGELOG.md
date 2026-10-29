@@ -1,5 +1,11 @@
 # sgrep Changelog
 
+- 2026-10-29: v0.7.2 — **a match in a non-UTF-8 file printed as an empty
+  line.** rg sends such lines as base64 `bytes`, and sgrep read only
+  `text`. Lines (match and context) and paths are now decoded as UTF-8
+  with replacement, so latin-1 `caf<0xE9> alpha` prints as `caf� alpha`. A non-UTF-8 path
+  used to drop its matches entirely; it now shows, lossily.
+  2 new tests (55 total).
 - 2026-10-29: v0.7.1 — **an unrunnable `--rg` / `SGREP_RG` tracebacked
   with exit 1**, which sgrep documents as "no matches". A directory or a
   non-executable file now gives `sgrep: cannot run ripgrep (...): <reason>`
