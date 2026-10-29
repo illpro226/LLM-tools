@@ -70,11 +70,12 @@ the suite.
 
 ## Next
 
-- Re-measure `docs/known-issues/guard-denials-cost-a-round-trip.md`
-  (MITIGATED 2026-10-09) with `scripts/token_audit.py` once a couple of weeks
-  of sessions have run on the new hook: short whole-file reads are now
-  allowed, and exact grep/rg/`git log`/`git diff` mappings are rewritten to
-  sgrep/gitbrief instead of denied. Archive it if the re-issues drop.
+- `docs/known-issues/guard-denials-cost-a-round-trip.md` was re-measured
+  2026-10-28 (`scripts/token_audit.py --since 2026-10-10`): re-issues per
+  API call did not drop (38.6 → 42.5 per 1k; 2.5% → 2.6% of cost), because
+  100 of 101 grep denials are chained calls the rewrite cannot touch.
+  Non-recursive grep `-c`/`-l`/`-L` and `-q` are now allowed (18 of the 101).
+  Next candidate: chained `grep -n` on short named files, undecided.
 - Decide whether the MCP adapter (`0004`) is still wanted, or supersede it. It
   has been accepted-and-unbuilt long enough that the acceptance is stale.
 - Retire `doc/` and `START.md`, or write down why they stay.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Rank where session tokens go, from Claude Code transcripts.
 
-    python scripts/token_audit.py [REPORT_FILE]
+    python scripts/token_audit.py [--since YYYY-MM-DD] [REPORT_FILE]
 
 Reads every ~/.claude/projects/*/*.jsonl and prints the cost split (prefix,
 context re-reads, cache misses, output, guard denials) plus the heaviest
@@ -11,6 +11,8 @@ summary lives in docs/reference/REF-token-cost-map.md.
 Cost unit: input-token equivalents (ITE). Weights: input 1, cache write 5m
 1.25, cache write 1h 2.0, cache read 0.1, output 5. API usage counts are
 exact; content sizes are chars/3.7 and undercount (see the calibration line).
+--since keeps only sessions whose first timestamped record is on or after
+that UTC date, to measure a change from the day it shipped.
 Stdlib only. Output names session-id prefixes - keep it out of the repo.
 """
 import collections
@@ -27,7 +29,30 @@ ROOT = os.path.expanduser("~/.claude/projects")
 W_IN, W_CW5, W_CW1H, W_CR, W_OUT = 1.0, 1.25, 2.0, 0.1, 5.0
 CPT = 3.7
 IMG_TOK = 1500
-OUT = sys.argv[1] if len(sys.argv) > 1 else None
+ARGS = sys.argv[1:]
+if any(a in ("-h", "--help") for a in ARGS):
+    print(__doc__.strip())
+    sys.exit(0)
+SINCE = None
+if "--since" in ARGS:
+    i = ARGS.index("--since")
+    try:
+        SINCE = ARGS[i + 1]
+        datetime.strptime(SINCE, "%Y-%m-%d")
+    except (IndexError, ValueError):
+        sys.exit("--since needs a date, YYYY-MM-DD")
+    del ARGS[i:i + 2]
+OUT = ARGS[0] if ARGS else None
+
+
+def session_start(path):
+    """First record timestamp (ISO, UTC) of a transcript, or "" if none."""
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            m = re.search(r'"timestamp"\s*:\s*"([^"]+)"', line)
+            if m:
+                return m.group(1)
+    return ""
 
 SUITE = {"xread", "sgrep", "structo", "gitbrief", "codediff", "runlite", "repomap", "tokq", "repoindex"}
 RAW = {"cat", "grep", "rg", "get-content", "gc", "select-string", "sls", "head", "tail", "sed", "awk",
@@ -135,6 +160,8 @@ by_entry = collections.defaultdict(list)
 miss_why = collections.defaultdict(lambda: [0, 0.0])
 
 for f in sorted(glob.glob(os.path.join(ROOT, "*", "*.jsonl"))):
+    if SINCE and session_start(f)[:10] < SINCE:
+        continue
     sid = os.path.basename(f)[:8]
     calls = []                 # main-chain usage dicts, in order
     req_pos = {}
