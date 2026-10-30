@@ -1,9 +1,9 @@
 # ISS — structo CSV: ragged rows drop values silently; `;`-delimited files read as one column
 
-Status: open
+Status: resolved
 Severity: papercut
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -38,3 +38,5 @@ Rows are zipped to the header, and the delimiter is fixed by extension.
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 xread/structo audit.
+
+Resolved: a `ragged: N rows with ≠K fields` line, and a `.csv` header with `;` and no `,` is read `;`-delimited (header names the delimiter), structo v0.9.0

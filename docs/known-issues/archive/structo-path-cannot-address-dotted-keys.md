@@ -1,9 +1,9 @@
 # ISS — structo `--path` cannot reach a key that contains `.` or `[`
 
-Status: open
+Status: resolved
 Severity: papercut
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -31,3 +31,5 @@ The `--path` grammar splits on `.` and `[N]` with no escape.
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 xread/structo audit.
+
+Resolved: `a["b.c"]` (JSON escapes) or `a['b.c']` quotes a key in `--path` and `--select`, structo v0.9.0

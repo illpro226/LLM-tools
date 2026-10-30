@@ -1,9 +1,9 @@
 # ISS — structo accepts nonsensical flag values silently
 
-Status: open
+Status: resolved
 Severity: papercut
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -33,3 +33,5 @@ the "0/falsy means unbounded" branch, and `''` is falsy.
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 xread/structo audit.
+
+Resolved: `--sample` < 1, negative `--max-tokens` and empty `--select` are argparse usage errors (exit 2, same messages as xread); a CSV `--select` column not in the header exits 2 listing the columns, structo v0.9.0

@@ -1,9 +1,9 @@
 # ISS — structo: a duplicate JSON key reports presence over 100%
 
-Status: open
+Status: resolved
 Severity: papercut
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -26,3 +26,5 @@ Presence is counted per key event, not per distinct key per object.
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 xread/structo audit.
+
+Resolved: a key repeated within one object counts once (first value described) and the header counts the repeats, structo v0.9.0

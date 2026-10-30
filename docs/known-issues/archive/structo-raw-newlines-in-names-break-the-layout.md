@@ -1,9 +1,9 @@
 # ISS — structo prints newlines inside CSV header names raw, breaking its layout
 
-Status: open
+Status: resolved
 Severity: papercut
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -33,3 +33,5 @@ tabs and newlines into spaces, but the schema path does not.
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 xread/structo audit.
+
+Resolved: header names, sample cells and min/max previews with control characters print JSON-escaped; an unterminated header quote is noted, structo v0.9.0

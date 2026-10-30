@@ -41,7 +41,7 @@ import shutil
 import sys
 import tempfile
 
-__version__ = "0.8.2"
+__version__ = "0.9.0"
 
 DEFAULT_SAMPLE = 10
 # ADR-006: schema output is capped by default; --select/--raw are not.
@@ -581,6 +581,7 @@ class Shape:
         self.hits = 1 if target is None else 0
         self.cstack = []
         self._comp = None
+        self.dup_keys = 0         # repeats of a key within one object
 
     def _start_value(self):
         st = self.cstack
@@ -588,6 +589,15 @@ class Shape:
             top = st[-1]
             if top["kind"] == "o":
                 comp = ("k", top.get("key") or "")
+                # Presence is per object, so a repeated key counts once:
+                # its first value is kept and the repeat is skipped, which
+                # used to report `a: int|str 200%`.
+                seen = top.setdefault("seen", set())
+                if comp[1] in seen:
+                    self.dup_keys += 1
+                    self._comp = comp
+                    return None
+                seen.add(comp[1])
             else:
                 comp = ("i", top["idx"])
                 top["idx"] += 1
@@ -741,20 +751,54 @@ def _cell_kind(cell):
     return "str"
 
 
+def csv_delimiter(path, fmt):
+    """`\\t` for tsv; for csv, `;` when the header has `;` and no `,`.
+
+    Excel writes `;`-separated .csv in most European locales, and reading
+    one with `,` made the whole header a single column. The header line
+    alone decides: csv.Sniffer guesses from data rows and misfires on
+    free text, while a header with no comma has nothing else to split on.
+    """
+    if fmt == "tsv":
+        return "\t"
+    with open(path, encoding=TEXT_ENCODING, errors="replace",
+              newline="") as fh:
+        first = fh.readline()
+    return ";" if ("," not in first and ";" in first) else ","
+
+
+_CTRL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _oneline(text):
+    """A name or cell that would break the layout (a newline in a quoted
+    CSV header, say) is shown JSON-escaped, so each line stays one line."""
+    if _CTRL.search(text):
+        return json.dumps(text, ensure_ascii=False)
+    return text
+
+
 def summarize_csv(fh, delim):
     reader = csv.reader(fh, delimiter=delim)
     header = next(reader, None)
     if not header:
         raise StructoError("empty file")
-    cols = [{"name": h, "types": {}, "nulls": 0, "num_min": None,
+    cols = [{"name": _oneline(h), "types": {}, "nulls": 0, "num_min": None,
              "num_max": None, "str_min": None, "str_max": None,
              "distinct": set(), "over": False} for h in header]
     rows = 0
     samples = []
+    ragged, first_ragged = 0, None   # rows whose field count != header's
     for row in reader:
         if not row:
             continue
         rows += 1
+        if len(row) != len(header):
+            # Short rows read as nulls and extra fields are dropped; a
+            # broken export is invisible unless this is said out loud.
+            ragged += 1
+            if first_ragged is None:
+                first_ragged = (rows, len(row))
         if len(samples) < SAMPLE_ROWS:
             samples.append(row)
         for i, col in enumerate(cols):
@@ -782,8 +826,17 @@ def summarize_csv(fh, delim):
                 if len(col["distinct"]) > DISTINCT_CAP:
                     col["over"] = True
                     col["distinct"] = set()
+    notes = []
+    if ragged:
+        notes.append("ragged: %d row%s with ≠%d fields (first: row %d has %d)"
+                     % (ragged, "" if ragged == 1 else "s", len(header),
+                        first_ragged[0], first_ragged[1]))
+    if not rows and "\n" in header[-1]:
+        # An open quote swallows the rest of the file into one header name.
+        notes.append("the last header name runs to the end of the file — "
+                     "unterminated quote?")
     return {"cols": cols, "rows": rows, "samples": samples,
-            "delim": delim}
+            "delim": delim, "notes": notes}
 
 
 def _col_type(col):
@@ -805,7 +858,8 @@ def _num(v):
 def _straw(v, cap=12):
     if v is None:
         return "-"
-    return '"%s"' % (v[:cap] + ("…" if len(v) > cap else ""))
+    return json.dumps(v[:cap] + ("…" if len(v) > cap else ""),
+                      ensure_ascii=False)
 
 
 def _capped(names, cap, noun):
@@ -825,9 +879,9 @@ def render_csv(model, level, col_cap=0):
     if level >= 3:
         return ["columns (%d): %s" % (len(cols), _capped(
                     [c["name"] for c in cols], col_cap, "columns")),
-                "rows %d" % rows,
+                "rows %d" % rows] + model["notes"] + [
                 "(detail collapsed for --max-tokens)"]
-    out = ["columns (%d), rows %d:" % (len(cols), rows)]
+    out = ["columns (%d), rows %d:" % (len(cols), rows)] + model["notes"]
     width = max(len(c["name"]) for c in cols)
     for col in cols:
         kind = _col_type(col)
@@ -847,7 +901,7 @@ def render_csv(model, level, col_cap=0):
     if level == 0 and model["samples"]:
         out.append("sample rows (%d):" % len(model["samples"]))
         for row in model["samples"]:
-            out.append("  " + model["delim"].join(row))
+            out.append("  " + model["delim"].join(_oneline(c) for c in row))
     if level >= 2:
         out.append("(detail collapsed for --max-tokens)")
     return out
@@ -1075,10 +1129,17 @@ def detect(path):
     return "log", "sniffed"
 
 
+# `["b.c"]` (JSON string escapes) or `['b.c']` addresses a key holding `.`,
+# `[` or `]` — k8s labels, settings.json, package `exports` maps — that the
+# bare `a.b` form splits apart.
+_PATH_RX = re.compile(r"""([^.\[\]]+)|\[(-?\d+)\]"""
+                      r"""|\["((?:[^"\\]|\\.)*)"\]|\['([^']*)'\]|\.""")
+
+
 def parse_path(spec):
     segs = []
     pos = 0
-    for m in re.finditer(r"([^.\[\]]+)|\[(-?\d+)\]|\.", spec):
+    for m in _PATH_RX.finditer(spec):
         if m.start() != pos:
             break
         pos = m.end()
@@ -1086,8 +1147,16 @@ def parse_path(spec):
             segs.append(("k", m.group(1)))
         elif m.group(2) is not None:
             segs.append(("i", int(m.group(2))))
+        elif m.group(3) is not None:
+            try:
+                segs.append(("k", json.loads('"%s"' % m.group(3))))
+            except ValueError:
+                break
+        elif m.group(4) is not None:
+            segs.append(("k", m.group(4)))
     if pos != len(spec) or not segs:
-        raise StructoError("bad --path %r (expected like a.b[0].c)" % spec)
+        raise StructoError("bad --path %r (expected like a.b[0].c, or "
+                           'a["b.c"] for a key holding . or [)' % spec)
     return segs
 
 
@@ -1351,7 +1420,7 @@ def iter_records(path, fmt, segs):
     elif fmt in ("csv", "tsv"):
         with open(path, encoding=TEXT_ENCODING, errors="replace",
                   newline="") as fh:
-            reader = csv.reader(fh, delimiter="\t" if fmt == "tsv" else ",")
+            reader = csv.reader(fh, delimiter=csv_delimiter(path, fmt))
             header = next(reader, None)
             if not header:
                 raise StructoError("empty file")
@@ -1364,6 +1433,23 @@ def iter_records(path, fmt, segs):
         raise StructoError("--select needs record-shaped data (json array, "
                            "jsonl, yaml sequence, toml array of tables, "
                            "csv, tsv; %s detected)" % fmt)
+
+
+def check_columns(path, fmt, fields):
+    """A CSV's columns are known up front, unlike JSONL's optional fields,
+    so a --select name matching no header is a typo: refuse it rather than
+    print an empty cell per row."""
+    with open(path, encoding=TEXT_ENCODING, errors="replace",
+              newline="") as fh:
+        header = next(csv.reader(fh, delimiter=csv_delimiter(path, fmt)),
+                      None) or []
+    missing = [name for name, segs in fields
+               if len(segs) != 1 or segs[0] not in [("k", h) for h in header]]
+    if missing:
+        raise StructoError("--select: no column %s in %s (columns: %s)"
+                           % (", ".join(missing), path,
+                              _capped([_oneline(h) for h in header], 20,
+                                      "columns")))
 
 
 def select_rows(path, fmt, segs, fields):
@@ -1456,6 +1542,9 @@ def summarize(path, fmt, sample, target):
             if bad:
                 extra += ", %d unparsable line%s skipped" % (
                     bad, "" if bad == 1 else "s")
+        if shape.dup_keys:
+            extra += (", %d duplicate key%s (first value described)"
+                      % (shape.dup_keys, "" if shape.dup_keys == 1 else "s"))
         levels = [lambda lv=lv: render_schema(shape, lv)
                   for lv in (0, 1, 2, 3)]
         # Rungs below "top-level keys only", for records too wide for the
@@ -1465,12 +1554,14 @@ def summarize(path, fmt, sample, target):
                    for kc in (100, 40, 15, 5)]
         return extra, levels
     if fmt in ("csv", "tsv"):
+        delim = csv_delimiter(path, fmt)
         with open(path, encoding=TEXT_ENCODING, errors="replace",
                   newline="") as fh:
-            model = summarize_csv(fh, "\t" if fmt == "tsv" else ",")
+            model = summarize_csv(fh, delim)
         # Same capped bottom rungs as the JSON key ladder (ADR-006): the
         # names-only rung is still one name per column.
-        return "", ([lambda lv=lv: render_csv(model, lv)
+        extra = ", delimiter ';'" if delim == ";" else ""
+        return extra, ([lambda lv=lv: render_csv(model, lv)
                      for lv in (0, 1, 2, 3)]
                     + [lambda kc=kc: render_csv(model, 3, col_cap=kc)
                        for kc in (100, 40, 15, 5)])
@@ -1514,7 +1605,8 @@ def main(argv=None):
     parser.add_argument("--format", choices=sorted(set(EXT_FORMATS.values())),
                         help="skip detection and read FILE as this format")
     parser.add_argument("--path", metavar="A.B[0].C",
-                        help="zoom into a JSON/YAML/TOML subtree (a leading "
+                        help="zoom into a JSON/YAML/TOML subtree; a[\"b.c\"] quotes a key "
+                             "holding . or [ (a leading "
                              "[N] picks JSONL record N)")
     parser.add_argument("--raw", action="store_true",
                         help="print the exact value at --path instead of "
@@ -1537,6 +1629,14 @@ def main(argv=None):
     parser.add_argument("--version", action="version",
                         version="structo %s" % __version__)
     args = parser.parse_args(argv)
+    # Usage errors, not silent clamps: --sample 0 became 1, a negative
+    # budget meant unbounded, and an empty --select printed the schema.
+    if args.sample < 1:
+        parser.error("--sample must be at least 1")
+    if args.max_tokens is not None and args.max_tokens < 0:
+        parser.error("--max-tokens must be 0 (unbounded) or more")
+    if args.select is not None and not args.select.strip():
+        parser.error("empty --select")
     if args.file is None:
         if sys.stdin is None or sys.stdin.isatty():
             parser.error("FILE is required (or pipe input and pass -)")
@@ -1620,6 +1720,8 @@ def _run(args, shown):
                 "--select reads every jsonl line as a record; address "
                 'into each one with the field names (--select "a.b")')
         fields = parse_select(args.select)
+        if fmt in ("csv", "tsv"):
+            check_columns(args.file, fmt, fields)
         if budget:
             # Two passes rather than buffering: a projection that
             # silently dropped records would corrupt whatever the
@@ -1655,7 +1757,7 @@ def _run(args, shown):
                 % (args.path, _est(text.splitlines()), budget))
         lines = [text]
     else:
-        extra, levels = summarize(args.file, fmt, max(1, args.sample),
+        extra, levels = summarize(args.file, fmt, args.sample,
                                   target)
         header = "structo %s — format: %s (%s)%s" % (shown, fmt,
                                                      how, extra)
