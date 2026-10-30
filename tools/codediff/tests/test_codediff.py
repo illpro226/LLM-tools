@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import re
@@ -19,6 +21,25 @@ HAS_TOMLLIB = codediff.tomllib is not None
 
 
 def run(repo, *args, cwd=None):
+    """codediff.main in-process, returned like a finished subprocess.
+
+    A fresh interpreter per call cost ~0.25 s (startup plus the repoindex
+    import) on each of ~150 calls; the git spawns inside codediff, which
+    are the product's own cost, are unchanged. `run_cli` keeps the real
+    entry point covered."""
+    out, err = io.StringIO(), io.StringIO()
+    old = os.getcwd()
+    os.chdir(str(cwd or repo))
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = codediff.main(list(args))
+    finally:
+        os.chdir(old)
+    return subprocess.CompletedProcess(args, code, out.getvalue(),
+                                       err.getvalue())
+
+
+def run_cli(repo, *args, cwd=None):
     env = dict(os.environ, PYTHONIOENCODING="utf-8",
                GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
                GIT_CONFIG_NOSYSTEM="1")
@@ -40,7 +61,7 @@ def est_tokens(text):
 # ------------------------------------------------------------- inputs ---
 
 def test_worktree_default(repo):
-    proc = run(repo)
+    proc = run_cli(repo)      # the real entry point, in a fresh interpreter
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.startswith("codediff: working tree vs HEAD")
 
@@ -317,7 +338,7 @@ def test_max_tokens_never_drops_risk(repo):
 
 
 def test_determinism(repo):
-    assert run(repo).stdout == run(repo).stdout
+    assert run_cli(repo).stdout == run_cli(repo).stdout == run(repo).stdout
 
 
 def test_version():
@@ -989,3 +1010,97 @@ def test_read_blobs_marks_missing_specs_empty(tmp_path, monkeypatch):
                                   "HEAD:a.py"])
     assert blobs == {"HEAD:a.py": "x = 1\n", "HEAD:nope.py": "",
                      ":a.py": "x = 1\n"}
+
+
+# ------------------------------------------------------ wave-3 papercuts
+
+def test_docstring_only_edit_is_mechanical(tmp_path):
+    """A docstring edit was filed under Behavior changes: a false positive
+    for the reviewer scanning that section."""
+    v1 = 'def alpha():\n    """Doc."""\n    return 1\n'
+    work = _mini_repo(tmp_path, {"lib.py": v1})
+    write(work, "lib.py", v1.replace("Doc.", "Better doc."))
+    doc = run_json(work, "--no-update")
+    assert doc["behavior"] == []
+    assert [e["text"] for e in doc["mechanical"]] == [
+        "~ alpha()  docstring changed"]
+
+
+def test_docstring_plus_code_edit_stays_behavior(tmp_path):
+    v1 = 'def alpha():\n    """Doc."""\n    return 1\n'
+    work = _mini_repo(tmp_path, {"lib.py": v1})
+    write(work, "lib.py", v1.replace("Doc.", "New.").replace("1", "2"))
+    doc = run_json(work, "--no-update")
+    assert [e["text"] for e in doc["behavior"]] == [
+        '~ alpha()  "Doc." → "New.", 1 → 2']
+    assert doc["mechanical"] == []
+
+
+def test_budget_ladder_keeps_a_head_of_each_section(tmp_path):
+    """Every rung before counts-only listed every entry, so a large diff
+    went straight to bare counts: ~3% of the budget, no path:line."""
+    work = _mini_repo(tmp_path, {"m%03d.py" % i: "x = 1\n"
+                                 for i in range(150)})
+    for i in range(150):
+        write(work, "m%03d.py" % i,
+              "x = 1\n\n\ndef f%03d():\n    return %d\n" % (i, i))
+    proc = run(work, "--no-update", "--max-tokens", "600")
+    assert proc.returncode == 0, proc.stderr
+    assert est_tokens(proc.stdout) <= 600
+    assert "m000.py:4" in proc.stdout
+    m = re.search(r"\(reduced for --max-tokens: first (\d+) entries per "
+                  r"section\)", proc.stdout)
+    assert m, proc.stdout
+    k = int(m.group(1))
+    assert "  (… %d more)" % (150 - k) in proc.stdout
+    assert est_tokens(proc.stdout) > 400       # the budget is used
+    # far too small for any head: the counts-only floor, still announced
+    tiny = run(work, "--no-update", "--max-tokens", "20").stdout
+    assert "per-section counts only" in tiny
+
+
+def test_unborn_repo_diffs_against_the_empty_tree(tmp_path):
+    work = tmp_path / "x"
+    work.mkdir()
+    g(work, "init", "-b", "main")
+    write(work, "a.py", "def a():\n    pass\n")
+    proc = run(work, "--no-update")
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.startswith(
+        "codediff: working tree vs empty tree (no commits yet) (1 file)")
+    assert "+ a() (func)  a.py:1" in proc.stdout
+    g(work, "add", "a.py")
+    proc = run(work, "--no-update", "--staged")
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.startswith("codediff: staged vs empty tree")
+    proc = run(work, "--no-update", "HEAD")
+    assert proc.returncode == 2
+    assert proc.stderr.startswith("codediff: no commits yet; HEAD names "
+                                  "nothing")
+
+
+@pytest.mark.parametrize("value", ["0", "false", "off", "no", ""])
+def test_ceiling_off_values_keep_the_ceiling(monkeypatch, value):
+    """`=0` used to lift the ceiling: any non-empty string was truthy."""
+    monkeypatch.delenv("GIT_CEILING_DIRECTORIES", raising=False)
+    monkeypatch.setenv("CODEDIFF_NO_CEILING", value)
+    assert codediff._git_env()["GIT_CEILING_DIRECTORIES"] == \
+        os.path.expanduser("~")
+
+
+def test_ceiling_refusal_names_the_escape_hatch(tmp_path):
+    """A repo at $HOME is the one case the ceiling excludes; git's own
+    "not a git repository" was false there and pointed nowhere."""
+    home = tmp_path / "home"
+    (home / "sub").mkdir(parents=True)
+    g(home, "init", "-b", "main")
+    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home),
+               PYTHONIOENCODING="utf-8", GIT_CONFIG_NOSYSTEM="1",
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+    env.pop("GIT_CEILING_DIRECTORIES", None)
+    env.pop("CODEDIFF_NO_CEILING", None)
+    proc = subprocess.run([sys.executable, CODEDIFF, "--no-update"],
+                          cwd=str(home / "sub"), capture_output=True,
+                          text=True, encoding="utf-8", env=env)
+    assert proc.returncode == 2
+    assert "set CODEDIFF_NO_CEILING=1" in proc.stderr

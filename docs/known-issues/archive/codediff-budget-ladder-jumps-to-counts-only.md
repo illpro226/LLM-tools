@@ -1,9 +1,9 @@
 # ISS — codediff's default budget collapses a large diff straight to section counts
 
-Status: open
+Status: resolved
 Severity: papercut
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -48,3 +48,5 @@ is counts only. No rung keeps a bounded head of each section.
 ## What changed
 
 Nothing yet. Filed from the gitbrief/codediff audit (2026-10-29).
+
+Resolved: a rung before counts-only keeps the largest per-section head that fits with a `(… N more)` tail (1500-file range at the default budget: ~12 KB, first 378 API entries with path:line, was 429 bytes of counts), codediff v0.7.0.

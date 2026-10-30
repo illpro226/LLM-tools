@@ -39,8 +39,10 @@ carries the current flags, so they are not restated anywhere.
 
 - Toolchain: `python` and `git`. `rg` is needed at runtime by `sgrep` only.
 - All tools are stdlib-only Python, single-file except `repoindex` (a package).
-- Three environment variables exist and none is a secret: `SGREP_RG`,
-  `GITBRIEF_NO_CEILING`, `CODEDIFF_NO_CEILING`. **Nothing loads a `.env`** and
+- Five environment variables exist and none is a secret: three toggles
+  (`SGREP_RG`, `GITBRIEF_NO_CEILING`, `CODEDIFF_NO_CEILING`) and codediff's
+  repoindex locators (`CODEDIFF_REPOINDEX`, `CODEDIFF_REPOINDEX_BIN`) — see
+  `docs/reference/REF-tool-gotchas.md`. **Nothing loads a `.env`** and
   there is deliberately no `.env.example` — see `docs/decisions/0010`.
 - The tools are on PATH via shims in `bin/` — `.cmd` for cmd/PowerShell,
   extensionless `sh` for Git Bash/WSL (new shells only). If a name is not

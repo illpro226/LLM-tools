@@ -1,9 +1,9 @@
 # ISS — codediff in a repo with no commits fails with a raw git error
 
-Status: open
+Status: resolved
 Severity: papercut
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -34,3 +34,5 @@ target goes through.
 ## What changed
 
 Nothing yet. Filed from the gitbrief/codediff audit (2026-10-29).
+
+Resolved: with no commits the default and `--staged` targets diff against the empty tree (`working tree vs empty tree (no commits yet)`), and `codediff HEAD` exits 2 with `no commits yet; HEAD names nothing`, codediff v0.7.0.

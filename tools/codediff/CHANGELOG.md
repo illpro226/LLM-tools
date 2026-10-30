@@ -1,5 +1,23 @@
 # codediff Changelog
 
+- 2026-10-29: v0.7.0 - **Wave-3 papercuts.** (1) The budget ladder gains a
+  rung before counts-only that keeps the largest per-section head that fits,
+  with a `(… N more)` tail: a 1500-file range at the default budget printed
+  429 bytes of bare counts and now prints ~12 KB with the first 378 API
+  entries and their `path:line` (known-issue
+  codediff-budget-ladder-jumps-to-counts-only). (2) A Python docstring-only
+  edit reports as Mechanical `~ alpha()  docstring changed`, not Behavior
+  (codediff-docstring-change-classified-as-behavior). (3) In a repo with no
+  commits, the default and `--staged` targets diff against the empty tree
+  instead of failing with git's `ambiguous argument 'HEAD'`, and `codediff
+  HEAD` says `no commits yet` (codediff-unborn-repo-raw-git-error). (4)
+  `CODEDIFF_NO_CEILING=0` (or `false`/`no`/`off`) no longer lifts the
+  ceiling, and a discovery failure caused by the `$HOME` ceiling names
+  `CODEDIFF_NO_CEILING=1` (gitbrief-codediff-ceiling-refusal-reads-as-not-a-repo).
+  10 new tests (106 total). Tests run codediff in-process (`run_cli`
+  keeps two on the real entry point) and copy session-built fixture repos:
+  suite 91.9 s → 69.1 s on the same 106 tests
+  (gitbrief-codediff-test-suites-take-100s).
 - 2026-10-29: v0.6.9 - **Blob reads are batched.** Contents were read with one
   `git show` per file side: 3000 process spawns on a 1500-file range, ~232 s
   on Windows with nothing printed, and a budget did not help. All blobs now

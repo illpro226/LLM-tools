@@ -1,9 +1,9 @@
 # ISS — gitbrief log and pr budget ladders drop far more than the budget needs
 
-Status: open
+Status: resolved
 Severity: papercut
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -37,3 +37,5 @@ for the largest count that fits.
 ## What changed
 
 Nothing yet. Filed from the gitbrief/codediff audit (2026-10-29).
+
+Resolved: `log` and `pr` binary-search the largest commit prefix that fits (302-commit log at the default budget: 88 commits, ~8 KB, was 1 commit, 126 bytes), gitbrief v0.5.0.
