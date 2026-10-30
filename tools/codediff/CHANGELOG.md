@@ -1,5 +1,16 @@
 # codediff Changelog
 
+- 2026-10-30: v0.7.1 - **span widening reads JS/TS regex literals.**
+  `_brace_end`, which widens a one-line span to its closing `}`, skipped
+  strings and comments but not regexes, so `const re = /\}/g;` closed a
+  function body on its second line and later body edits read as
+  module-level. It now tracks the previous token and skips a regex as
+  `_code_skeleton` does. Shared with the other JS/TS scanners: `<` and `>`
+  no longer permit a regex (JSX `</p>`), `instanceof` does, a regex with
+  no closing `/` on its line is a division, and flags belong to the
+  literal. `_code_skeleton(..., literals=False)` gives the view
+  `conformance/` compares (ADR 0012). 6 new tests (112 total).
+
 - 2026-10-29: v0.7.0 - **Wave-3 papercuts.** (1) The budget ladder gains a
   rung before counts-only that keeps the largest per-section head that fits,
   with a `(… N more)` tail: a 1500-file range at the default budget printed

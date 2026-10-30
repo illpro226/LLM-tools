@@ -821,6 +821,21 @@ def test_js_regex_literal_braces_do_not_skew_depth():
     assert _spans("r.js", src) == {"after": (2, 5), "last": (6, 6)}
 
 
+def test_js_jsx_closing_tag_and_division_after_literal_are_not_regexes():
+    """`</p>{b && <i/>}` opened a regex at `/p>` that ate the `{` (a `<`
+    preceded it), and `"8" / 2 ... 1 / 3` one that ate a `}`; both skewed
+    the depth. The other three scanner copies already read them as code
+    (conformance/)."""
+    src = ("function a() {\n"
+           "  return <p>x</p>{b && <i/>};\n"
+           "}\n"
+           "function c() {\n"
+           '  const o = {k: "8" / 2 }; const d = 1 / 3;\n'
+           "}\n"
+           "function e() { return 1; }\n")
+    assert _spans("r.jsx", src) == {"a": (1, 3), "c": (4, 6), "e": (7, 7)}
+
+
 def test_go_spans_skip_strings_runes_and_raw_strings():
     src = ("package m\n\n"
            "func Compute(x int) int {\n"   # 3

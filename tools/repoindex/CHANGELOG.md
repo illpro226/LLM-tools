@@ -1,5 +1,13 @@
 # repoindex Changelog
 
+- 2026-10-30: v0.1.15 - **JSX closing tags and division after a literal
+  no longer open regexes.** `<` and `>` permitted a regex, so
+  `<p>x</p>{b && <i/>}` read `/p>{b && <i/` as one: the `{` vanished and
+  the depth skewed (xread and repomap already left `<`/`>` out). And a `/`
+  after a string or regex literal (`"8" / 2 ... 1 / 3`) opened a regex
+  that could eat a brace. The four JS/TS scanner copies (xread, repomap, repoindex, codediff) are now checked against one corpus by `conformance/` (ADR 0012).
+  1 new test (94 total).
+
 - 2026-10-29: v0.1.14 - **`sql` on a corrupt index says to rebuild.** It
   printed the bare sqlite error (`repoindex sql: file is not a database`),
   which reads like a bad query. When a query fails and the index does not

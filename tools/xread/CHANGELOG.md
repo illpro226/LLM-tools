@@ -1,5 +1,12 @@
 # xread Changelog
 
+- 2026-10-30: v0.8.2 - **a `/` after a string or regex literal is a
+  division.** The literal was dropped before the regex check, so in
+  `y = "8" / 2; z = {a: 1 / 3};` the `/` after `=` opened a regex that ate
+  `{a: 1 /`, the `}` stayed, and the enclosing function's span ended a line
+  early. `instanceof` now permits a regex, as in the other copies. The four JS/TS scanner copies (xread, repomap, repoindex, codediff) are now checked against one corpus by `conformance/` (ADR 0012).
+  1 new test (96 total).
+
 - 2026-10-29: v0.8.1 - wave-3 papercuts. **Flags:** a negative
   `--max-tokens`, `--query ''` (as `'   '` already was), `--scope` without
   `--lines` and `--top` without `--query` are usage errors (exit 2, the

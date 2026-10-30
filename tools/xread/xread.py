@@ -35,7 +35,7 @@ import os
 import re
 import sys
 
-__version__ = "0.8.1"
+__version__ = "0.8.2"
 
 PY_EXTS = {".py", ".pyi"}
 TS_EXTS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"}
@@ -214,7 +214,7 @@ _TS_KEYWORDS = {"if", "for", "while", "switch", "catch", "return", "new",
 _TS_REGEX_PREV = set("(,=:[!&|?{};+-*%~^")
 _TS_REGEX_KEYWORDS = re.compile(
     r"(?:^|[^\w$])(?:return|typeof|case|do|else|in|of|void|yield|await|"
-    r"delete|throw|new)\s*$")
+    r"delete|throw|new|instanceof)\s*$")
 
 
 def _regex_can_start(out):
@@ -252,6 +252,7 @@ def _regex_end(line, i):
 def _strip_ts_noise(line, state):
     """Remove strings and comments so brace counting sees only code."""
     out = []
+    lit = False  # the last token was a literal: a `/` after it divides
     i, n = 0, len(line)
     while i < n:
         if state["comment"]:
@@ -268,10 +269,11 @@ def _strip_ts_noise(line, state):
             state["comment"] = True
             i += 2
             continue
-        if ch == "/" and _regex_can_start(out):
+        if ch == "/" and not lit and _regex_can_start(out):
             end = _regex_end(line, i)
             if end != -1:  # no closing `/` on the line: it was division
                 i = end
+                lit = True
                 continue
         if ch in "'\"`":
             quote, j = ch, i + 1
@@ -285,8 +287,11 @@ def _strip_ts_noise(line, state):
             if j >= n and quote == "`":
                 state["template"] = not state["template"]
             i = j + 1
+            lit = True
             continue
         out.append(ch)
+        if not ch.isspace():
+            lit = False
         i += 1
     return "".join(out)
 

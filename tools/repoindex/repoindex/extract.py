@@ -342,6 +342,7 @@ def _extract_python(path, source):
 
 def _strip_js_noise(line, state):
     out = []
+    lit = False  # the last token was a literal: a `/` after it divides
     i, n = 0, len(line)
     while i < n:
         if state["comment"]:
@@ -358,10 +359,11 @@ def _strip_js_noise(line, state):
             state["comment"] = True
             i += 2
             continue
-        if ch == "/" and _regex_may_start(out):
+        if ch == "/" and not lit and _regex_may_start(out):
             end = _regex_end(line, i)
             if end != -1:
                 i = end  # a `{` in /\{/ or /[{]/ is not code
+                lit = True
                 continue
         if ch in "'\"`":
             quote, j = ch, i + 1
@@ -375,16 +377,20 @@ def _strip_js_noise(line, state):
             if j >= n and quote == "`":
                 state["template"] = True  # the literal runs onto later lines
             i = j + 1
+            lit = True
             continue
         out.append(ch)
+        if not ch.isspace():
+            lit = False
         i += 1
     return "".join(out)
 
 
 # A `/` starts a regex literal, not a division, when the previous code token
 # cannot end an expression: start of line, an operator/opening punctuator,
-# or a keyword like `return`.
-_REGEX_PREV_PUNCT = set("(,=:[!&|?{};+-*%~^<>")
+# or a keyword like `return`. `<` and `>` are left out so a JSX closing tag
+# (`</p>`) stays code instead of opening a regex that eats the line.
+_REGEX_PREV_PUNCT = set("(,=:[!&|?{};+-*%~^")
 _REGEX_PREV_WORDS = {"return", "typeof", "case", "do", "else", "in", "of",
                      "new", "delete", "void", "throw", "instanceof", "yield",
                      "await"}

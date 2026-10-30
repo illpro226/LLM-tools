@@ -31,7 +31,7 @@ import posixpath
 import re
 import sys
 
-__version__ = "0.6.4"
+__version__ = "0.6.5"
 
 # ADR-007: the token cap is on by default. An orientation map is read at
 # the start of a task, when context is most valuable; 3000 covers a
@@ -186,6 +186,7 @@ def extract_python(source, lines):
 
 def _strip_c_noise(line, state):
     out = []
+    lit = False  # the last token was a literal: a `/` after it divides
     i, n = 0, len(line)
     while i < n:
         if state["comment"]:
@@ -202,11 +203,12 @@ def _strip_c_noise(line, state):
             state["comment"] = True
             i += 2
             continue
-        if ch == "/" and state.get("regex") and _regex_starts(out):
+        if ch == "/" and not lit and state.get("regex") and _regex_starts(out):
             end = _regex_end(line, i + 1)
             if end != -1:      # no closing slash on the line: division
                 i = end + 1
-                while i < n and (line[i].isalnum() or line[i] == "_"):
+                lit = True
+                while i < n and (line[i].isalnum() or line[i] in "_$"):
                     i += 1     # flags
                 continue
         if ch in "'\"`":
@@ -221,8 +223,11 @@ def _strip_c_noise(line, state):
             if j >= n and quote == "`":
                 state["template"] = not state["template"]
             i = j + 1
+            lit = True
             continue
         out.append(ch)
+        if not ch.isspace():
+            lit = False
         i += 1
     return "".join(out)
 
@@ -233,7 +238,8 @@ def _strip_c_noise(line, state):
 # a JSX closing tag `</div>` is far more common than `x < /re/`.
 _REGEX_PREV_CHARS = set("(,=:[!&|?{};+-*%~^")
 _REGEX_PREV_WORDS = {"return", "typeof", "case", "do", "else", "in", "of",
-                     "yield", "await", "void", "delete", "throw", "new"}
+                     "yield", "await", "void", "delete", "throw", "new",
+                     "instanceof"}
 
 
 def _regex_starts(out):
