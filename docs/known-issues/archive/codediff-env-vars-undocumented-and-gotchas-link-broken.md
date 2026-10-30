@@ -1,9 +1,9 @@
 # ISS — codediff's two repoindex env vars are missing from the suite's env-var list, and its link is broken
 
-Status: open
+Status: resolved
 Severity: doc drift
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -40,3 +40,5 @@ pre-renumbering path.
 ## What changed
 
 Nothing yet. Filed from the gitbrief/codediff audit (2026-10-29).
+
+Resolved: REF-tool-gotchas and AGENTS.md now list all five variables (three toggles plus CODEDIFF_REPOINDEX / CODEDIFF_REPOINDEX_BIN) and the link points to docs/decisions/0010-no-env-example.md; docs only, codediff v0.6.9 unchanged.

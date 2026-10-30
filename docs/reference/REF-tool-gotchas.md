@@ -54,14 +54,17 @@ deterministic.
 
 ## Environment variables
 
-There is no `.env` file and nothing loads one. These are behaviour toggles read
-directly from the process environment, and none is a secret:
+There is no `.env` file and nothing loads one. These are read directly from the
+process environment, and none is a secret: three behaviour toggles plus
+`codediff`'s two `repoindex` locators.
 
 | variable | tool | effect |
 |---|---|---|
 | `SGREP_RG` | `sgrep` | Path to the `rg` binary, when it is not on PATH. Also settable with `--rg`. |
 | `GITBRIEF_NO_CEILING` | `gitbrief` | Lifts the `$HOME` git-discovery ceiling. |
 | `CODEDIFF_NO_CEILING` | `codediff` | The same, for `codediff`. |
+| `CODEDIFF_REPOINDEX` | `codediff` | Directory containing the `repoindex` package, when it is not installed and not the sibling checkout. Also settable with `--repoindex-lib`. |
+| `CODEDIFF_REPOINDEX_BIN` | `codediff` | `repoindex` command for the implicit `update` before the test-coverage flags. Also settable with `--repoindex`. |
 
-See `docs/decision/DEC-0001-no-env-example.md` for why there is no
+See `docs/decisions/0010-no-env-example.md` for why there is no
 `.env.example` despite the audit asking for one.
