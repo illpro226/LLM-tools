@@ -1,5 +1,13 @@
 # runlite Changelog
 
+- 2026-10-29: v0.7.6 — **a passing test run said nothing about how many
+  tests ran.** The header now carries the runner's own tally on every exit:
+  `(pytest) no problems — 116 passed, 1 warning [log 656 B]`. pytest's last
+  `N passed, … in Xs` line, cargo's `test result:` lines summed, jest's
+  `Tests:` / vitest's `Tests` line, and a `N packages ok` count for go test.
+  Other extractors add nothing. **A negative `--max-tokens` ran as a tiny
+  budget**; both parsers now refuse it (exit 125, `must be >= 0`), as sgrep
+  and repomap do. 11 new tests (116 total).
 - 2026-10-29: v0.7.5 — usage errors exit 125, not argparse's 2. `runlite
   --max-tokens abc -- …`, an unknown flag and `runlite trace --bogus` all
   exited 2, which a caller cannot tell apart from a wrapped command that

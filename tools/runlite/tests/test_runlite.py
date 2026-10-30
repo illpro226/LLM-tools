@@ -2,6 +2,8 @@ import os
 import re
 import sys
 
+import pytest
+
 import runlite
 
 FIX = os.path.join(os.path.dirname(__file__), "fixtures", "logs")
@@ -160,6 +162,46 @@ def test_pytest_passing_is_green():
     assert problems == []
     lines = runlite.render(0, 0.31, "pytest", [], [], 0, "")
     assert lines == ["# runlite: exit 0 in 0.31s (pytest) no problems"]
+
+
+@pytest.mark.parametrize("name,fixture,want", [
+    ("pytest", "pytest_pass.log", "12 passed"),
+    ("pytest", "pytest_fail.log", "2 failed, 10 passed"),
+    ("go test", "gotest_pass.log", "2 packages ok"),
+    ("cargo", "cargo_test_fail.log", "7 passed; 1 failed; 0 ignored"),
+    ("jest/vitest", "jest_fail.log", "1 failed, 5 passed, 6 total"),
+    ("jest/vitest", "vitest_fail.log", "1 failed | 13 passed (14)"),
+    ("generic", "mixed_unknown.log", ""),
+])
+def test_runner_tally(name, fixture, want):
+    assert runlite.runner_tally(name, log(fixture)) == want
+
+
+def test_passing_run_keeps_the_test_count_in_the_header():
+    """A pass printed only `no problems`; the count needed a re-run (v0.7.6)."""
+    tally = runlite.runner_tally("pytest", log("pytest_pass.log"))
+    lines = runlite.render(0, 0.31, "pytest", [], [], 0, "", 655,
+                           tally=tally)
+    assert lines == ["# runlite: exit 0 in 0.31s (pytest) no problems"
+                     " — 12 passed [log 655 B]"]
+
+
+def test_quiet_pytest_tally_end_to_end(capsys):
+    code, out, _ = run(["--", sys.executable, "-c",
+                        "print('96 passed, 1 warning in 1.23s')",
+                        "pytest"], capsys)
+    assert code == 0
+    assert "(pytest) no problems — 96 passed, 1 warning [log" in out
+
+
+@pytest.mark.parametrize("argv", [["--max-tokens", "-1", "--", "x"],
+                                  ["trace", "--max-tokens", "-5", "f.log"]])
+def test_negative_max_tokens_is_refused(argv, capsys):
+    """-5 ran as a tiny budget; usage errors exit 125 (ADR-003)."""
+    with pytest.raises(SystemExit) as exc:
+        runlite.main(argv)
+    assert exc.value.code == 125
+    assert "must be >= 0" in capsys.readouterr().err
 
 
 def test_gotest_failures():
