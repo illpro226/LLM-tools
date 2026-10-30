@@ -18,7 +18,7 @@ import os
 import subprocess
 import sys
 
-__version__ = "0.1.2"
+__version__ = "0.1.3"
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
@@ -224,7 +224,14 @@ def _call(params):
     try:
         text, is_error = run_tool(name, args or {})
     except (OSError, ValueError) as exc:  # a missing cwd; a NUL in argv/cwd
-        text, is_error = str(exc), True
+        cwd = (args or {}).get("cwd")
+        if isinstance(exc, OSError) and cwd and not os.path.isdir(cwd):
+            # subprocess raises with no filename: "[WinError 267] The
+            # directory name is invalid" named neither argument nor path.
+            text = "mcp: cwd: %s: not a directory" % cwd
+        else:
+            text = str(exc)
+        is_error = True
     return {"content": [{"type": "text", "text": text}], "isError": is_error}
 
 
@@ -250,6 +257,12 @@ def handle(message):
             return None  # a response to us; we send no requests
         return _error(message.get("id") if isinstance(message, dict)
                       else None, -32600, "invalid request")
+    # JSON-RPC 2.0 needs the version tag; MCP needs a string or integer id
+    # (not null, not bool). A null id ran the call and could not be matched.
+    id_ = message.get("id")
+    if message.get("jsonrpc") != "2.0" or ("id" in message and (
+            isinstance(id_, bool) or not isinstance(id_, (str, int)))):
+        return _error(None, -32600, "invalid request")
     is_notification = "id" not in message
     method = METHODS.get(message["method"])
     if is_notification:

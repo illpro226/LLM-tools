@@ -39,3 +39,5 @@ asks for a tight surface.
 and never reads `jsonrpc`.
 
 ## What changed
+
+Resolved: `handle()` answers a missing/wrong `jsonrpc` or a null/bool/float/object id with `-32600 invalid request`, id null; mcp v0.1.3
