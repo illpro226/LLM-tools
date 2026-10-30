@@ -35,7 +35,7 @@ import subprocess
 import sys
 import time
 
-__version__ = "0.7.1"
+__version__ = "0.7.5"
 
 EXIT_INTERNAL = 125   # runlite's own failure, never the wrapped command's
 EXIT_NOT_FOUND = 127
@@ -51,6 +51,21 @@ MAX_CONTEXT = 6       # cc extractor: context lines kept per diagnostic
 FILE_LINE = re.compile(r"([A-Za-z0-9_.\\/-]+\.[A-Za-z][A-Za-z0-9]*):(\d+)")
 
 
+# Terminal escapes: CSI (colour, cursor), OSC (titles, links) and the
+# two-byte ESC forms; 0x9b is the 8-bit CSI introducer.
+_ANSI = re.compile(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]"
+                   r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?"
+                   r"|\x1b[ -/]*[0-~]?")
+# Other C0/C1 control bytes; tab, newline and CR stay for splitlines.
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+
+
+def _plain(text):
+    """The log as plain text: INVARIANTS.md says no ANSI in a report, and
+    a colour code in front of `FAILED` defeats every anchored extractor."""
+    return _CONTROL.sub("", _ANSI.sub("", text))
+
+
 # ----------------------------------------------------------------- problems
 # A problem is {"title": one-liner, "ref": "path:line" or "", "detail": [..]}.
 
@@ -64,6 +79,18 @@ _VARYING = re.compile(r"\d+|'[^']*'|\"[^\"]*\"")
 
 def _shape(text):
     return _VARYING.sub("#", text)
+
+
+# A file path is identity, not a varying value: shaping its digits folded
+# `api/v1/views.py` and `api/v2/views.py` into one line and the second file
+# vanished. Unquoted paths are kept; the line number after one still varies.
+_PATH_OR_VARYING = re.compile(
+    r"(?P<path>[A-Za-z0-9_.\\/-]+\.[A-Za-z][A-Za-z0-9]*)|" + _VARYING.pattern)
+
+
+def _problem_shape(text):
+    return _PATH_OR_VARYING.sub(
+        lambda m: m.group("path") or "#", text)
 
 
 def _collapse_repeats(items, key):
@@ -86,8 +113,8 @@ def _collapse_repeats(items, key):
 
 
 def _problem_key(p):
-    return (_shape(p["title"]), _shape(p["ref"]),
-            tuple(_shape(d) for d in p["detail"]))
+    return (_problem_shape(p["title"]), _problem_shape(p["ref"]),
+            tuple(_problem_shape(d) for d in p["detail"]))
 
 
 def _times(item):
@@ -376,15 +403,29 @@ def parse_next_build(log):
     return problems, (lines[-TAIL_LINES:] if problems else [])
 
 
+# Whole words only, and not after "0 " / "no ": as bare substrings these
+# flagged "failover", "error-handling", "assertions enabled" and
+# "0 failed, 0 errors" on a failing run, pushing the real cause into the
+# tail. A suffix on a CamelCase name (TypeError, RuntimeException,
+# UserWarning) still counts.
 _ERRORISH = re.compile(
-    r"error|fail|fatal|exception|traceback|panic|assert|warning", re.I)
+    r"(?<![A-Za-z])(?<!\b0 )(?<!\bno )"
+    r"(?:error(?:s|ed)?|fail(?:s|ed|ure|ures|ing)?|fatal|exceptions?"
+    r"|traceback|panic(?:s|ked)?|assert(?:ion)?|warnings?)(?![\w-])", re.I)
+# Case-sensitive: under re.I this would match "terror" and "mirror".
+_CAMEL_ERRORISH = re.compile(
+    r"[a-z0-9](?:Error|Exception|Failure|Warning|Panic)s?\b")
+
+
+def _errorish(line):
+    return bool(_ERRORISH.search(line) or _CAMEL_ERRORISH.search(line))
 
 
 def parse_generic(log):
     lines = log.splitlines()
     problems = []
     for line in lines:
-        if _ERRORISH.search(line):
+        if _errorish(line):
             m = FILE_LINE.search(line)
             problems.append(_problem(line.strip(), m.group(0) if m else ""))
     return problems, lines[-TAIL_LINES:]
@@ -510,8 +551,9 @@ def render(exit_code, wall, ext_name, problems, tail, max_tokens, log_path,
     if tail and problems:
         # The generic tail is usually the last of the same noise: 20 more
         # `warning: thing N` lines under the one that already says ×3000.
-        shapes = {_shape(p["title"]) for p in problems}
-        kept_tail = [t for t in tail if _shape(t.strip()) not in shapes]
+        shapes = {_problem_shape(p["title"]) for p in problems}
+        kept_tail = [t for t in tail
+                     if _problem_shape(t.strip()) not in shapes]
         repeated = len(tail) - len(kept_tail)
         tail = kept_tail
     else:
@@ -1250,6 +1292,15 @@ def render_traces(lang, traces, all_frames, max_tokens, input_bytes):
     return head + summaries[:k] + [more(len(summaries) - k)]
 
 
+class _Parser(argparse.ArgumentParser):
+    """argparse exits 2 on a usage error; 2 is a wrapped command's code
+    (ADR-003), so runlite's own failure uses the reserved 125."""
+
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(EXIT_INTERNAL, "%s: error: %s\n" % (self.prog, message))
+
+
 def _read_trace_input(path):
     """Return (text, bytes) or raise OSError."""
     if not path or path == "-":
@@ -1257,11 +1308,11 @@ def _read_trace_input(path):
     else:
         with open(path, "rb") as fh:
             data = fh.read()
-    return data.decode("utf-8", errors="replace"), len(data)
+    return _plain(data.decode("utf-8", errors="replace")), len(data)
 
 
 def main_trace(argv):
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         prog="runlite trace",
         description="distill a stack trace read from a file or stdin",
         usage="runlite trace [options] [FILE]")
@@ -1383,7 +1434,7 @@ def main(argv=None):
         return main_trace(argv[1:])
     opts, cmd = _split_argv(argv)
 
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         prog="runlite",
         description="run a command and print a failure-focused report",
         usage="runlite [options] -- CMD [ARGS...]")
@@ -1419,7 +1470,8 @@ def main(argv=None):
         return EXIT_INTERNAL
 
     raw = proc.stdout or b""
-    log = raw.decode("utf-8", errors="replace")
+    # --full-log keeps the raw bytes; only the report is made plain.
+    log = _plain(raw.decode("utf-8", errors="replace"))
 
     log_error = None
     if args.full_log:

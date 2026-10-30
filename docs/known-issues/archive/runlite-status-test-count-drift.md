@@ -25,3 +25,5 @@ A test was added without bumping the per-file figure.
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 audit.
+
+Resolved: STATUS.md per-file counts corrected and re-derived from pytest --collect-only (51 + 49 = 100), runlite v0.7.2

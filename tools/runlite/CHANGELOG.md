@@ -1,5 +1,41 @@
 # runlite Changelog
 
+- 2026-10-29: v0.7.5 — usage errors exit 125, not argparse's 2. `runlite
+  --max-tokens abc -- …`, an unknown flag and `runlite trace --bogus` all
+  exited 2, which a caller cannot tell apart from a wrapped command that
+  exited 2 (ADR-003 reserves 125 for runlite's own failures). Both parsers
+  now override `error()`; `--help`/`--version` still exit 0. Known-issue
+  runlite-usage-errors-exit-2. 1 new test (105 total).
+- 2026-10-29: v0.7.4 — the generic extractor matches error words as whole
+  words. On a failing run "error-handling module ... ok", "failover",
+  "assertions enabled" and "0 failed, 0 errors" were the problems and the
+  real `cp: cannot stat` line sat in the tail. Keywords now need a word
+  boundary, skip a `0 `/`no ` prefix (as `_WARNISH` already did), and a
+  CamelCase suffix (`TypeError`, `RuntimeException`, `UserWarning`) still
+  counts. Trade-off: a keyword fused into a longer lowercase word
+  (`errorhandler crashed`) is no longer a problem; it stays in the tail.
+  Known-issue runlite-generic-flags-non-errors-on-failing-run. 2 new tests
+  (104 total), one pinning 20 real error lines that must still match.
+- 2026-10-29: v0.7.3 — repeat folding no longer merges problems from
+  different files. The shape key replaced every digit, path digits
+  included, so `api/v1/views.py:10: error …` and `api/v2/views.py:10:
+  error …` folded into one `(×2 similar)` line and v2 was named nowhere;
+  `src/mod{0..499}.py` folded 500 files into one line. Unquoted paths are
+  now kept verbatim in the key (the line number still varies), so repeats
+  fold per file: the 500-file run reports `20000 problems (500 distinct)`
+  and the budget ladder bounds it (8.3 KB). Known-issue
+  runlite-fold-merges-errors-from-different-files. 2 new tests (102 total).
+- 2026-10-29: v0.7.2 — the log is made plain before parsing: ANSI CSI/OSC
+  escapes and other C0/C1 control bytes are stripped from the decoded log
+  (and from `trace` input). A red `ERROR:` line printed its ESC bytes into
+  the report (INVARIANTS.md § Output: no ANSI), and `pytest --color=yes`
+  turned one `FAIL test_a  test_x.py:5` into 9 escape-laden problems
+  because the anchored extractor regexes never matched. The coloured run
+  now reports exactly like the plain one; `--full-log` keeps the raw
+  bytes. STATUS.md's per-file test count is corrected (it said 46 where
+  there were 47). Known-issues runlite-ansi-and-control-bytes-pass-through,
+  runlite-colored-output-defeats-extractors, runlite-status-test-count-drift.
+  4 new tests (100 total).
 - 2026-10-21: v0.7.1 — on Windows, a `.sh` file or `#!` sh/bash script as
   argv[0] now runs through Git Bash's `bash.exe` instead of failing with
   WinError 193 (known-issue runlite-cannot-run-sh-scripts-on-windows).

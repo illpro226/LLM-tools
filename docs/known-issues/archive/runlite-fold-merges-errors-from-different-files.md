@@ -42,3 +42,5 @@ title, digits inside the path included. Folding then keys on that shape.
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 audit.
+
+Resolved: the fold key keeps unquoted file paths verbatim (only the line number and other values vary), so problems in different files never fold; 500 files give 500 distinct lines bounded by the budget ladder, runlite v0.7.3

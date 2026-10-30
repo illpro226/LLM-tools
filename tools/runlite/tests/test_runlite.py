@@ -499,3 +499,144 @@ def test_generic_pass_keeps_a_short_tail():
     lines = runlite.render(0, 0.1, "generic", problems, tail, 0, "")
     assert lines[-1] == "  build finished in 2.1s"
     assert "log tail (last 3 lines)" in lines
+
+
+# ------------------------------------------------- 2026-10-29 audit (wave 2)
+
+def _no_control(text):
+    return not re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", text)
+
+
+def test_ansi_escapes_never_reach_the_report(capsys):
+    """runlite-ansi-and-control-bytes-pass-through: a red ERROR line was
+    printed with its ESC sequences intact."""
+    prog = ("print('\x1b[31mERROR: red failure\x1b[0m'); "
+            "raise SystemExit(1)")
+    code, out, _ = run(["--", sys.executable, "-c", prog], capsys)
+    assert code == 1
+    assert "\x1b" not in out and _no_control(out)
+    assert "ERROR: red failure" in out.splitlines()
+
+
+def test_binary_output_leaves_no_control_bytes(tmp_path, capsys):
+    prog = ("import sys; sys.stdout.buffer.write(bytes(range(256)) * 20); "
+            "sys.exit(1)")
+    dest = tmp_path / "raw.log"
+    code, out, _ = run(["--full-log", str(dest), "--",
+                        sys.executable, "-c", prog], capsys)
+    assert code == 1
+    assert _no_control(out)
+    assert b"\x1b" in dest.read_bytes()  # the raw log stays raw
+
+
+def test_trace_input_is_made_plain(tmp_path, capsys):
+    trace = tmp_path / "t.log"
+    trace.write_text("\x1b[31mTraceback (most recent call last):\x1b[0m\n"
+                     '  File "app/main.py", line 3, in <module>\n'
+                     "    boom()\n"
+                     "\x1b[1mValueError: bad\x07\x1b[0m\n", encoding="utf-8")
+    code = runlite.main(["trace", str(trace)])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "\x1b" not in out and _no_control(out)
+    assert "ValueError: bad" in out
+
+
+def test_coloured_pytest_reports_like_plain(tmp_path, capsys):
+    """runlite-colored-output-defeats-extractors: --color=yes turned one
+    `FAIL test_a` into 9 escape-laden problems."""
+    (tmp_path / "test_x.py").write_text(
+        "def helper():\n    return 1\n\n\n"
+        "def test_a():\n    assert helper() == 2\n\n\n"
+        "def test_b():\n    assert True\n", encoding="utf-8")
+    base = ["--", sys.executable, "-m", "pytest", "-q", "-p",
+            "no:cacheprovider", "--rootdir", str(tmp_path),
+            str(tmp_path / "test_x.py")]
+    _, plain, _ = run(base, capsys)
+    _, colour, _ = run(base + ["--color=yes"], capsys)
+    assert "1 problem " in colour.splitlines()[0]
+    assert "\x1b" not in colour
+    assert any(l.startswith("FAIL test_a") for l in colour.splitlines())
+    assert colour.splitlines()[1:] == plain.splitlines()[1:]
+
+
+def test_fold_never_merges_different_files(capsys):
+    """runlite-fold-merges-errors-from-different-files: v1/v2 folded into
+    one line and api/v2/views.py was named nowhere."""
+    prog = ("print('api/v1/views.py:10: error: name \"y\" is not defined')\n"
+            "print('api/v2/views.py:10: error: name \"y\" is not defined')\n"
+            "print('api/a.py:10: error: name \"y\" is not defined')\n"
+            "print('api/b.py:10: error: name \"y\" is not defined')\n"
+            "raise SystemExit(1)\n")
+    code, out, _ = run(["--", sys.executable, "-c", prog], capsys)
+    assert code == 1
+    assert "4 problems" in out.splitlines()[0]
+    assert "distinct" not in out.splitlines()[0]
+    for path in ("api/v1/views.py", "api/v2/views.py", "api/a.py",
+                 "api/b.py"):
+        assert path in out
+    assert "×" not in out
+
+
+def test_same_file_repeats_still_fold():
+    problems = [runlite._problem("src/mod0.py:%d: error: thing %d" % (n, n))
+                for n in range(50)]
+    problems += [runlite._problem("src/mod1.py:3: error: thing 3")]
+    lines = runlite.render(1, 0.1, "generic", problems, [], 0, "")
+    assert "51 problems (2 distinct)" in lines[0]
+    assert "src/mod0.py:0: error: thing 0  (×50 similar)" in lines
+    assert "src/mod1.py:3: error: thing 3" in lines
+
+
+def test_generic_ignores_non_error_words_on_failing_run(capsys):
+    """runlite-generic-flags-non-errors-on-failing-run: four chatter lines
+    became the problems and the real `cp` failure sat in the tail."""
+    prog = ("print('Checking error-handling module ... ok')\n"
+            "print('Configured failover: enabled')\n"
+            "print('Summary: 42 passed, 0 failed, 0 errors, no warnings')\n"
+            "print('assertions enabled')\n"
+            "print(\"cp: cannot stat 'build/app.bin': No such file or "
+            "directory\")\n"
+            "raise SystemExit(1)\n")
+    code, out, _ = run(["--", sys.executable, "-c", prog], capsys)
+    assert code == 1
+    assert "no findings (see log tail)" in out.splitlines()[0]
+    assert "  cp: cannot stat 'build/app.bin': No such file or directory" \
+        in out.splitlines()
+
+
+def test_generic_still_catches_real_error_lines():
+    # runlite wraps every build: a missed error costs more than a noisy one.
+    real = ["error: linker command failed", "ERROR: build broke",
+            "src/a.c:3: error: x", "Traceback (most recent call last):",
+            "TypeError: bad operand", "java.lang.RuntimeException: boom",
+            "FAILED tests/test_x.py::test_a", "--- FAIL: TestX (0.00s)",
+            "thread 'main' panicked at src/main.rs:2:5",
+            "fatal: not a git repository", "AssertionError",
+            "Assertion `x > 0' failed.", "1 failed, 0 errors",
+            "make: *** [all] Error 2", "warning: unused variable",
+            "DeprecationWarning: old api", "error[E0425]: cannot find",
+            "2 errors generated.", "tests errored", "test failures: 3"]
+    for line in real:
+        assert runlite._errorish(line), line
+    noise = ["Checking error-handling module ... ok",
+             "Configured failover: enabled",
+             "Summary: 42 passed, 0 failed, 0 errors, no warnings",
+             "assertions enabled", "a mirror of terror"]
+    for line in noise:
+        assert not runlite._errorish(line), line
+
+
+def test_usage_errors_exit_125(capsys):
+    """runlite-usage-errors-exit-2: a flag error exited 2, which a caller
+    cannot tell from a wrapped command that exited 2."""
+    for argv in (["--max-tokens", "abc", "--", sys.executable, "-c", "pass"],
+                 ["--bogus", "--", sys.executable, "-c", "pass"],
+                 ["trace", "--bogus"]):
+        try:
+            code = runlite.main(argv)
+        except SystemExit as exc:
+            code = exc.code
+        err = capsys.readouterr().err
+        assert code == 125, argv
+        assert "error:" in err and "usage:" in err

@@ -35,3 +35,5 @@ argparse's `parser.error()` calls `sys.exit(2)`. Neither parser in
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 audit.
+
+Resolved: both argparse parsers override error() to exit 125 (EXIT_INTERNAL) with the usual usage/error text, runlite v0.7.5
