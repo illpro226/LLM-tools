@@ -8,7 +8,7 @@ import repomap
 REPOMAP = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "repomap.py")
 REPO = os.path.join(os.path.dirname(__file__), "fixtures", "repo")
-PREFIX = REPO.replace("\\", "/") + "/"
+PREFIX = ""   # outline paths are relative to DIR
 
 _LINECACHE = {}
 
@@ -485,3 +485,102 @@ def test_form_feed_does_not_shift_symbol_lines(tmp_path, capsys):
                                      b"  return 1;\n}\n"})
     out = run([root, "--max-tokens", "0"], capsys)[1]
     assert re.search(r"ff\.c:3 .*target", out), out
+
+
+def test_stdout_uses_lf_line_endings():
+    # Windows text mode wrote CRLF: one uncounted byte per line, so the
+    # output overshot --max-tokens and `$(repomap …)` kept a stray CR.
+    proc = subprocess.run([sys.executable, REPOMAP, REPO, "--max-tokens", "0"],
+                          capture_output=True)
+    assert proc.returncode == 0
+    assert b"\n" in proc.stdout and b"\r" not in proc.stdout
+
+
+def test_absolute_dir_gets_the_same_map_as_relative(capsys, monkeypatch):
+    # DIR used to prefix every outline line, so an absolute DIR cost ~18
+    # tokens per line and got far fewer outlines under the same budget.
+    monkeypatch.chdir(os.path.dirname(REPO))
+    def both(budget):
+        return [run([d, "--max-tokens", budget], capsys)[1]
+                for d in ("repo", os.path.abspath("repo"))]
+    rel, absolute = both("0")
+    assert rel.splitlines()[1:] == absolute.splitlines()[1:]
+    rel, absolute = both("300")    # was 7 outlines vs 1
+    assert len(ref_headers(absolute)) == len(ref_headers(rel)) == 7
+
+
+def test_estimate_rounds_up():
+    assert repomap._est(["abc"]) == 1      # 4 bytes with the newline
+    assert repomap._est(["abcd"]) == 2     # 5 bytes: over one token
+
+
+def test_subdir_applies_repo_root_gitignore(tmp_path, capsys):
+    # `repomap sub` read only sub/.gitignore and mapped sub/out/, which the
+    # repo root ignores.
+    root = _mini(tmp_path, {".gitignore": "out/\nsub/gen.py\n",
+                            "sub/h.py": "def helper():\n    pass\n",
+                            "sub/gen.py": "def generated():\n    pass\n",
+                            "sub/out/x.py": "def ignored():\n    pass\n"})
+    os.mkdir(os.path.join(root, ".git"))
+    out = run([os.path.join(root, "sub"), "--max-tokens", "0"], capsys)[1]
+    assert "helper" in out
+    assert "ignored" not in out and "out/" not in out
+    assert "generated" not in out           # anchored rule, relative to root
+
+
+def test_ancestor_rule_that_ignores_dir_itself_is_dropped(tmp_path, capsys):
+    # A default-deny repo above DIR (a home directory versioning only its
+    # dotfiles: `/*` plus negations) must not blank the map DIR asked for.
+    root = _mini(tmp_path, {".gitignore": "/*\n!/.gitignore\n*.log\n",
+                            "work/proj/a.py": "def kept():\n    pass\n",
+                            "work/proj/b.log": "x\n"})
+    os.mkdir(os.path.join(root, ".git"))
+    out = run([os.path.join(root, "work", "proj"), "--max-tokens", "0"],
+              capsys)[1]
+    assert "kept" in out
+    assert "b.log" not in out               # the other rules still apply
+
+
+def test_focus_absolute_or_other_case_resolves_against_dir(tmp_path, capsys,
+                                                           monkeypatch):
+    # Both passed the existence check, then matched no file: the focused
+    # file was collapsed with everything else and the run exited 0.
+    root = _mini(tmp_path, {"src/app.py": "def app_main():\n    pass\n",
+                            "sub/h.py": "def helper():\n    pass\n"})
+    monkeypatch.chdir(root)
+    for focus in (os.path.join(root, "src"), "SRC"):
+        if focus == "SRC" and not os.path.exists("SRC"):
+            continue     # case-sensitive filesystem: a real miss
+        out = run([".", "--focus", focus, "--max-tokens", "0"], capsys)[1]
+        assert "src/app.py:1 def app_main()" in out, focus
+        assert "1 file outside --focus src collapsed" in out, focus
+
+
+def test_focus_outside_dir_is_an_error(tmp_path, capsys):
+    root = _mini(tmp_path, {"in/a.py": "def a():\n    pass\n",
+                            "out/b.py": "def b():\n    pass\n"})
+    code, _, err = run([os.path.join(root, "in"), "--focus",
+                        os.path.join(root, "out")], capsys)
+    assert code == 2 and "outside" in err
+
+
+def test_ts_regex_literal_brace_does_not_hide_later_symbols(tmp_path, capsys):
+    # The `{` inside `/[{]/` was counted as code: depth stayed 1 and every
+    # later top-level declaration was lost.
+    root = _mini(tmp_path, {"t.ts": "export function first() {}\n"
+                                    "const r = /[{]/;\n"
+                                    "const s = text.replace(/\\{/g, '');\n"
+                                    "export function third() {}\n"
+                                    "const half = total / 2 / 3;\n"
+                                    "export function fourth() {}\n"})
+    out = run([root, "--max-tokens", "0"], capsys)[1]
+    for name in ("first", "third", "fourth"):
+        assert "function %s()" % name in out, out
+
+
+def test_c_scanner_keeps_division_braces(tmp_path, capsys):
+    # Regex literals are a JS/TS rule; C's scanner is unchanged.
+    root = _mini(tmp_path, {"m.c": "int f(int a) { return a / 2; }\n"
+                                   "int g(void) {\n  return 1;\n}\n"})
+    out = run([root, "--max-tokens", "0"], capsys)[1]
+    assert "m.c:1" in out and "m.c:2" in out

@@ -31,7 +31,7 @@ import posixpath
 import re
 import sys
 
-__version__ = "0.5.0"
+__version__ = "0.6.3"
 
 # ADR-007: the token cap is on by default. An orientation map is read at
 # the start of a task, when context is most valuable; 3000 covers a
@@ -80,8 +80,10 @@ class RepomapError(Exception):
 
 
 def _est(lines):
-    """Token estimate: bytes/4 including newlines (PRD convention)."""
-    return sum(len(l.encode("utf-8", "replace")) + 1 for l in lines) // 4
+    """Token estimate: bytes/4 including newlines (PRD convention), rounded
+    up — rounding down let a render 1-3 bytes over the cap count as within
+    it."""
+    return -(-sum(len(l.encode("utf-8", "replace")) + 1 for l in lines) // 4)
 
 
 def _clean_sig(text, cap=SIG_CAP):
@@ -200,6 +202,13 @@ def _strip_c_noise(line, state):
             state["comment"] = True
             i += 2
             continue
+        if ch == "/" and state.get("regex") and _regex_starts(out):
+            end = _regex_end(line, i + 1)
+            if end != -1:      # no closing slash on the line: division
+                i = end + 1
+                while i < n and (line[i].isalnum() or line[i] == "_"):
+                    i += 1     # flags
+                continue
         if ch in "'\"`":
             quote, j = ch, i + 1
             while j < n:
@@ -216,6 +225,44 @@ def _strip_c_noise(line, state):
         out.append(ch)
         i += 1
     return "".join(out)
+
+
+# JS/TS: a `/` opens a regex literal, not a division, after one of these
+# (or at the start of a line), so `/[{]/` no longer leaves a brace counted
+# open and hides every later top-level symbol. `<` and `>` are left out:
+# a JSX closing tag `</div>` is far more common than `x < /re/`.
+_REGEX_PREV_CHARS = set("(,=:[!&|?{};+-*%~^")
+_REGEX_PREV_WORDS = {"return", "typeof", "case", "do", "else", "in", "of",
+                     "yield", "await", "void", "delete", "throw", "new"}
+
+
+def _regex_starts(out):
+    prev = "".join(out).rstrip()
+    if not prev:
+        return True
+    if prev[-1] in _REGEX_PREV_CHARS:
+        return True
+    m = re.search(r"[A-Za-z_$][\w$]*$", prev)
+    return bool(m) and m.group(0) in _REGEX_PREV_WORDS
+
+
+def _regex_end(line, j):
+    """Index of the `/` closing a regex literal body starting at j, or -1.
+    A `/` inside a `[...]` class does not close it."""
+    in_class = False
+    while j < len(line):
+        c = line[j]
+        if c == "\\":
+            j += 2
+            continue
+        if c == "[":
+            in_class = True
+        elif c == "]":
+            in_class = False
+        elif c == "/" and not in_class:
+            return j
+        j += 1
+    return -1
 
 
 _TS_DECLS = (
@@ -258,7 +305,7 @@ def _template_close(line):
 def extract_ts(source, lines):
     syms = []
     depth = 0
-    state = {"comment": False, "template": False}
+    state = {"comment": False, "template": False, "regex": True}
     for i, raw in enumerate(lines, 1):
         if state["template"]:
             close = _template_close(raw)
@@ -432,33 +479,73 @@ def extractor_for(ext):
 
 # ------------------------------------------------------------------ walker
 
-def _load_gitignore(root):
-    """Root .gitignore, simple subset: names, globs, dir/ patterns.
+def _gitignore_dirs(root):
+    """(dir, prefix) for DIR and each ancestor up to the enclosing repo
+    root; prefix is DIR's path relative to that dir, so a rule anchored
+    there still matches. Outside a repository, DIR alone."""
+    here = os.path.abspath(root)
+    chain, prefix = [], ""
+    while True:
+        chain.append((here, prefix))
+        if os.path.exists(os.path.join(here, ".git")):
+            return chain
+        parent = os.path.dirname(here)
+        if parent == here:
+            return chain[:1]
+        prefix = os.path.basename(here) + "/" + prefix
+        here = parent
 
-    Negations and nested .gitignore files are not supported (heuristic).
+
+def _load_gitignore(root):
+    """.gitignore files from DIR up to the repo root, simple subset: names,
+    globs, dir/ patterns, each relative to its own directory. A subtree
+    call (`repomap tools/x`) used to read only DIR/.gitignore and map
+    build output the repo root ignores. An ancestor's rule that would
+    ignore DIR itself is dropped: DIR was asked for by name (a home
+    directory repo that denies `/*` must not blank every map below it).
+
+    Negations and .gitignore files below DIR are not supported (heuristic).
     """
     pats = []
-    try:
-        # utf-8-sig: a BOM glued to the first rule un-ignored it. replace:
-        # one latin-1 byte in a comment raised UnicodeDecodeError.
-        with open(os.path.join(root, ".gitignore"), encoding="utf-8-sig",
-                  errors="replace") as fh:
-            for line in fh:
-                s = line.strip()
-                if not s or s.startswith("#") or s.startswith("!"):
-                    continue
-                pats.append(s.rstrip("/").lstrip("/"))
-    except OSError:
-        pass
+    for base, prefix in _gitignore_dirs(root):
+        try:
+            # utf-8-sig: a BOM glued to the first rule un-ignored it.
+            # replace: one latin-1 byte in a comment raised
+            # UnicodeDecodeError.
+            with open(os.path.join(base, ".gitignore"), encoding="utf-8-sig",
+                      errors="replace") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            s = line.strip()
+            if not s or s.startswith("#") or s.startswith("!"):
+                continue
+            s = s.rstrip("/")
+            rule = (prefix, s.lstrip("/"), "/" in s)
+            if rule[1] and not (prefix and _rule_hits(rule,
+                                                      prefix.rstrip("/"))):
+                pats.append(rule)
     return pats
 
 
+def _rule_hits(rule, rel, name=None):
+    """Does one (prefix, pattern, anchored) rule ignore `rel` (relative to
+    DIR) or a directory above it? Anchored rules (a slash in them) match
+    whole leading path segments of prefix + rel, as git's do."""
+    prefix, p, anchored = rule
+    full = prefix + rel
+    if not anchored:
+        name = name if name is not None else full.rsplit("/", 1)[-1]
+        return (fnmatch.fnmatch(name, p) or fnmatch.fnmatch(full, p)
+                or fnmatch.fnmatch(full, p + "/*"))
+    parts = full.split("/")
+    n = p.count("/") + 1
+    return len(parts) >= n and fnmatch.fnmatch("/".join(parts[:n]), p)
+
+
 def _ignored(rel, name, pats):
-    for p in pats:
-        if (fnmatch.fnmatch(name, p) or fnmatch.fnmatch(rel, p)
-                or fnmatch.fnmatch(rel, p + "/*")):
-            return True
-    return False
+    return any(_rule_hits(rule, rel, name) for rule in pats)
 
 
 def _skip_dir(name):
@@ -668,8 +755,10 @@ def _collapse_tests(symbols):
     return out
 
 
-def _file_block(f, prefix, detail):
-    dpath = prefix + f["rel"]
+def _file_block(f, detail):
+    # Relative to DIR: a prefix on every line made an absolute DIR cost ~18
+    # tokens per outline line, and the ladder's floor grow with len(DIR).
+    dpath = f["rel"]
     tag = "" if f["class"] == "src" else ", " + f["class"]
     lines = ["%s  [refs %d%s]" % (dpath, f["score"], tag)]
     if detail == "summary":
@@ -691,11 +780,13 @@ def _file_block(f, prefix, detail):
 
 
 def _render(ctx, stage, k, depth_limit, cap=None, fold=False):
-    lines = ["repomap %s — %d source files / %d files  "
+    # DIR is named once, here: every path below is relative to it, so the
+    # ladder's floor does not grow with len(DIR).
+    label = ctx["label"].replace("\\", "/").rstrip("/") or "."
+    lines = ["repomap %s — %d source files / %d files%s  "
              "(ranking: heuristic, identifier references)"
-             % (ctx["label"], ctx["n_source"], ctx["n_total"]), ""]
-    root_label = ctx["label"].replace("\\", "/").rstrip("/") or "."
-    lines.append(root_label + "/")
+             % (label, ctx["n_source"], ctx["n_total"],
+                "" if label == "." else ", paths relative to it"), "", "./"]
     lines += _tree_lines(ctx["tree"], ctx["focus"], depth_limit, cap, fold)
     order = ctx["order"]
     collapsed = 0
@@ -707,7 +798,7 @@ def _render(ctx, stage, k, depth_limit, cap=None, fold=False):
             else:
                 detail = "full" if stage == "full" else "names"
             lines.append("")
-            lines += _file_block(f, ctx["prefix"], detail)
+            lines += _file_block(f, detail)
     notes = []
     if collapsed:
         notes.append("(%d file%s outside --focus %s collapsed to one line; "
@@ -796,6 +887,42 @@ def _fit_tree(ctx, limit):
 
 # --------------------------------------------------------------------- CLI
 
+def _resolve_focus(root, raw):
+    """--focus as a DIR-relative path in its on-disk case, or None for DIR
+    itself. An absolute path, or one in another case on a case-insensitive
+    filesystem, passed the existence check and then matched no file."""
+    path = raw
+    if os.path.isabs(path):
+        try:
+            path = os.path.relpath(path, os.path.abspath(root))
+        except ValueError:   # another drive
+            path = os.pardir
+    # normpath: `./tools/x` kept its `./` and matched no file.
+    focus = posixpath.normpath(path.replace("\\", "/")).strip("/")
+    if focus == "..":
+        focus += "/"
+    if focus.startswith("../"):
+        raise RepomapError("--focus path is outside %s: %s" % (root, raw))
+    if focus == ".":
+        return None
+    here, parts = root, []
+    for part in focus.split("/"):
+        try:
+            names = os.listdir(here)
+        except OSError:
+            names = []
+        if part not in names:
+            folded = [n for n in names if n.casefold() == part.casefold()]
+            if len(folded) != 1:
+                raise RepomapError("--focus path not found under %s: %s"
+                                   % (root, raw))
+            part = folded[0]
+        parts.append(part)
+        here = os.path.join(here, part)
+    return "/".join(parts)
+
+
+
 def main(argv=None):
     try:  # error text carries the same non-ASCII punctuation as output;
         # a cp1252 console default turns it into invalid UTF-8 bytes
@@ -822,25 +949,14 @@ def main(argv=None):
     try:
         if not os.path.isdir(args.dir):
             raise RepomapError("not a directory: %s" % args.dir)
-        focus = None
-        if args.focus:
-            # normpath: `./tools/x` kept its `./` and matched no file.
-            focus = posixpath.normpath(
-                args.focus.replace("\\", "/")).strip("/")
-            if focus == ".":
-                focus = None
-            if focus and not os.path.exists(os.path.join(args.dir, focus)):
-                raise RepomapError("--focus path not found under %s: %s"
-                                   % (args.dir, args.focus))
+        focus = _resolve_focus(args.dir, args.focus) if args.focus else None
         pats = _load_gitignore(args.dir)
         tree, files, total = scan(args.dir, pats)
         rank(files)
         order = [f for f in files if f["symbols"]]
         if focus:
             order.sort(key=lambda f: 0 if _in_focus(f, focus) else 1)
-        label = args.dir.replace("\\", "/")
-        prefix = "" if label in (".", "./") else label.rstrip("/") + "/"
-        ctx = {"label": args.dir, "prefix": prefix, "tree": tree,
+        ctx = {"label": args.dir, "tree": tree,
                "order": order, "focus": focus, "n_source": len(files),
                "n_total": total, "budget": max(0, args.max_tokens)}
         lines = build_output(ctx)
@@ -848,8 +964,10 @@ def main(argv=None):
         print("repomap: %s" % exc, file=sys.stderr)
         return 2
 
-    try:  # echo file content byte-faithfully, not via a cp1252 console default
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    try:  # echo file content byte-faithfully, not via a cp1252 console default;
+        # newline: Windows text mode wrote CRLF, one uncounted byte per line
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace",
+                               newline="\n")
     except (AttributeError, ValueError):
         pass
     print("\n".join(lines))

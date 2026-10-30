@@ -1,8 +1,8 @@
 # ISS — repomap repeats DIR on every outline line, so an absolute DIR gets far fewer outlines
 
-Status: open
+Status: resolved
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 Severity: bug
 
 ## What broke
@@ -52,3 +52,5 @@ The floor should be O(1), not O(len(DIR)).
 ## What changed
 
 Nothing yet. Filed from the 2026-10-29 sgrep/repomap audit.
+
+Resolved: outline paths are relative to DIR, which the header names once (ADR-009), and the estimate rounds up; pinned by test_absolute_dir_gets_the_same_map_as_relative, repomap v0.6.0.

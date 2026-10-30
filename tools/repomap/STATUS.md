@@ -1,9 +1,10 @@
 # repomap Status
 
-Implemented (v0.5.0) and passing tests.
+Implemented (v0.6.3) and passing tests.
 
 - `repomap.py` — single-file, stdlib-only CLI covering the PRD surface:
-  pruned tree (built-in skip list + root `.gitignore` subset), per-file
+  DIR named once in the header, every path below relative to it
+  (ADR-009), pruned tree (built-in skip list + `.gitignore` subset from DIR up to the repo root), per-file
   top-level symbol outlines with signatures and docstring/comment first
   lines, reference-count ranking (most-referenced files first), `--focus
   PATH` (outlines only that file or subtree; every other file collapses to
@@ -20,10 +21,15 @@ Implemented (v0.5.0) and passing tests.
   via a generic declaration regex. Non-Python extraction is
   top-level-only and heuristic by design; Python counts defs under
   module-level `if`/`try`/`with`, and files are read as `utf-8-sig`.
-  Lines split on newlines only, so a form feed does not shift
-  `path:line`. The root `.gitignore` is read as `utf-8-sig` with
+  The JS/TS scanner skips regex literals (a `/`
+  after an operator, `(`, `,`, `=`, a keyword such as `return`, or at the
+  start of a line, closed on the same line), so `/[{]/` no longer hides
+  later symbols. Lines split on newlines only, so a form feed does not shift
+  `path:line`. Each `.gitignore` is read as `utf-8-sig` with
   replacement, so a BOM or a latin-1 byte no longer drops a rule or
-  raises. `--focus ./x` is normalized.
+  raises. `--focus` is resolved against DIR: `./x`
+  is normalized, an absolute path is made relative (outside DIR is an
+  error), and the on-disk case is used.
 - Ranking is the built-in identifier-occurrence counter only (computed
   through document frequency: the same scores as the pairwise count, in
   linear time), weighted by path class for the order (src 1.0, tests
@@ -34,11 +40,11 @@ Implemented (v0.5.0) and passing tests.
   (ADR-005). The ranker function is the seam where it slots in.
 - `--max-tokens` defaults to 3000 rather than unbounded (docs/decisions/0005);
   `--max-tokens 0` restores unbounded output.
-- Tests: `tests/test_repomap.py` (35 tests) against the multi-language
+- Tests: `tests/test_repomap.py` (44 tests) against the multi-language
   fixture repo in `tests/fixtures/repo/` (Python, TS, Go, Rust, C, Lua
   fallback, vendored/generated/gitignored dirs).
 
-Not done / later: no packaging or PATH install story; nested `.gitignore`
-files and negation patterns unsupported; JS/TS declarations must open
+Not done / later: no packaging or PATH install story; `.gitignore` files
+below DIR and negation patterns unsupported; JS/TS declarations must open
 their brace on the same line; indented (module-nested) Go/Rust items and
 Allman-style C prototypes split across lines are missed.

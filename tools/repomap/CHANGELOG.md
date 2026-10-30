@@ -1,5 +1,38 @@
 # repomap Changelog
 
+- 2026-10-29: v0.6.3 — **a `{` inside a JS/TS regex literal hid every
+  later top-level symbol** (`const r = /[{]/;` left depth at 1). The JS/TS
+  scanner now strips a regex literal like a string: a `/` opens one after
+  an operator or `( , = : [ ! & | ? { ;`, after `return`/`typeof`/`case`
+  and similar keywords, or at the start of a line, and only when a closing
+  `/` (outside a `[...]` class, escapes honoured) is on the same line;
+  otherwise it is division. `<` and `>` do not open one, so JSX `</div>`
+  is untouched. The C/C++ scanner is unchanged. 2 new tests (44 total).
+- 2026-10-29: v0.6.2 — **`--focus` with an absolute path, or in another
+  case on Windows, matched nothing**: it passed the existence check, then
+  every file, the focused one included, collapsed to a count, exit 0. The
+  focus is now resolved against DIR — an absolute path made relative (one
+  outside DIR exits 2), each segment matched to its on-disk case. 2 new
+  tests (42 total).
+- 2026-10-29: v0.6.1 — **`repomap sub` ignored the repo root's
+  `.gitignore`**: only DIR/.gitignore was read, so a subtree call mapped
+  build output the repo ignores. Every `.gitignore` from DIR up to the
+  enclosing repo root now applies, each relative to its own directory;
+  slash-anchored rules match whole path segments, and an ancestor rule that
+  would ignore DIR itself is dropped (a home-directory repo denying `/*`
+  must not blank the map). 2 new tests (40 total).
+- 2026-10-29: v0.6.0 — **DIR was repeated on every outline line**, so an
+  absolute DIR got far fewer outlines (`repomap <abs>/tools/repoindex`: 7
+  of 26, no signatures; relative: 19 with signatures) and the tree-only
+  floor grew with len(DIR) — the budget tests failed from a long worktree
+  path. Paths are now relative to DIR, which the header names once
+  (`…, paths relative to it`); the tree root is `./` (ADR-009). The token
+  estimate rounds up, so a render 1–3 bytes over the cap no longer passes.
+  Output for DIR `.` is unchanged. 2 new tests (38 total).
+- 2026-10-29: v0.5.1 — **stdout wrote CRLF on Windows**, one byte per
+  line the bytes/4 budget never counted (a 3000-token cap printed ~3094),
+  and `$(repomap …)` kept a stray CR on every line. stdout is now pinned to
+  `newline="\n"`, as sgrep's is. 1 new test (36 total).
 - 2026-10-09: v0.5.0 — fixes for three known issues and one shared one,
   each pinned by a test that fails on v0.4.0.
   **Test fixtures outranked the package they test.** `repomap

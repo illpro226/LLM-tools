@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+import time
 
 import pytest
 
@@ -977,3 +978,44 @@ def test_many_attribute_xml_honours_the_budget(tmp_path, monkeypatch,
         assert "r ×1  @a0 ×1" in out
         assert "more attributes)" in out
         assert "(nesting collapsed for --max-tokens)" in out
+
+
+@pytest.mark.skipif(not has_yaml(), reason="PyYAML not installed")
+def test_yaml_alias_replays_the_anchored_node(tmp_path, capsys):
+    # `b: *x` was typed `alias`, and `--raw` printed `*x`.
+    p = tmp_path / "anchor.yaml"
+    p.write_text("a: &x {k: 1}\nb: *x\n", encoding="utf-8")
+    out = ok([str(p)], capsys)
+    assert "  b: object  100%\n    k: int  100%  e.g. 1" in out
+    assert "alias" not in out.split("\n", 1)[1]   # past the header
+    raw = ok([str(p), "--path", "b", "--raw"], capsys)
+    assert json.loads(raw) == {"k": 1}
+
+
+@pytest.mark.skipif(not has_yaml(), reason="PyYAML not installed")
+def test_yaml_merge_keys_merge_as_safe_load_does(tmp_path, capsys):
+    import yaml
+    p = tmp_path / "compose.yaml"
+    p.write_text("defaults: &d\n  image: app\n  port: 80\n"
+                 "web:\n  <<: *d\n  port: 8080\n"
+                 "multi:\n  <<: [*d, {extra: true}]\n", encoding="utf-8")
+    for key in ("web", "multi"):
+        raw = ok([str(p), "--path", key, "--raw"], capsys)
+        assert json.loads(raw) == yaml.safe_load(p.read_text())[key]
+    assert "<<" not in ok([str(p)], capsys)
+
+
+@pytest.mark.skipif(not has_yaml(), reason="PyYAML not installed")
+def test_yaml_alias_bomb_stays_bounded(tmp_path, capsys):
+    # Ten aliases per level for 12 levels would replay 10**12 nodes; the
+    # replay cap falls back to the `alias` pseudo-type instead.
+    lines = ["a0: &a0 [x, x, x, x, x, x, x, x, x, x]"]
+    for i in range(1, 12):
+        lines.append("a%d: &a%d [%s]" % (i, i, ", ".join(["*a%d" % (i - 1)]
+                                                          * 10)))
+    p = tmp_path / "bomb.yaml"
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    t0 = time.perf_counter()
+    out = ok([str(p)], capsys)
+    assert time.perf_counter() - t0 < 10
+    assert ": alias" in out

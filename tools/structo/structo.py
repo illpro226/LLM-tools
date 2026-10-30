@@ -41,7 +41,7 @@ import shutil
 import sys
 import tempfile
 
-__version__ = "0.8.1"
+__version__ = "0.8.2"
 
 DEFAULT_SAMPLE = 10
 # ADR-006: schema output is capped by default; --select/--raw are not.
@@ -374,48 +374,171 @@ def yaml_events(fh):
         raise StructoError("not valid yaml: %s" % " ".join(str(exc).split()))
 
 
+# Aliases are replayed from a recording of the anchored node, so `b: *x`
+# has x's schema and `<<: *defaults` merges as yaml.safe_load does. Both
+# are capped (ADR-001: state stays bounded, and an alias bomb must not
+# expand without limit); past a cap an alias falls back to the pseudo-type
+# `alias`.
+YAML_ANCHOR_CAP = 20000     # tokens recorded across all anchors
+YAML_REPLAY_CAP = 200000    # tokens replayed across all aliases
+
+
+def _yaml_pairs(tokens):
+    """A recorded mapping's (key, value tokens) pairs, or None if the
+    recording is not a mapping."""
+    if not tokens or tokens[0] != ("{",):
+        return None
+    pairs, depth = [], 0
+    for tok in tokens[1:-1]:
+        if depth == 0 and tok[0] == "key":
+            pairs.append((tok[1], []))
+            continue
+        if tok[0] in ("{", "["):
+            depth += 1
+        elif tok[0] in ("}", "]"):
+            depth -= 1
+        if pairs:
+            pairs[-1][1].append(tok)
+    return pairs
+
+
 def _yaml_events(yaml, parsed):
     resolver = yaml.resolver.Resolver()
-    stack = []
-    expect_key = False
+    stack = []          # frames: {"t": "o"|"a", "expect_key", "seen", ...}
+    out = []            # tokens ready to yield after this event
+    caps = []           # captures: a merge value is collected, not emitted
+    recs = []           # [anchor, tokens, capture depth] being recorded
+    anchors = {}
+    left = {"record": YAML_ANCHOR_CAP, "replay": YAML_REPLAY_CAP}
+
+    def emit(tok):
+        (caps[-1] if caps else out).append(tok)
+        for rec in recs:
+            if rec[1] is not None and rec[2] == len(caps):
+                rec[1].append(tok)
+                left["record"] -= 1
+                if left["record"] < 0:
+                    rec[1] = None       # too big to keep: aliases fall back
+    def frame():
+        return stack[-1] if stack else None
+
+    def value_start():
+        f = frame()
+        if f and f["t"] == "o" and f.get("merge"):
+            f["merge"] = False
+            caps.append([])
+            f["merging"] = len(caps)
+
+    def value_done():
+        f = frame()
+        if not f or f["t"] != "o":
+            return
+        f["expect_key"] = True
+        if f.get("merging") != len(caps):
+            return
+        f["merging"] = None
+        got = caps.pop()
+        groups = [got]
+        if got and got[0] == ("[",):      # `<<: [*a, *b]`
+            items, depth = [], 0
+            for tok in got[1:-1]:
+                if depth == 0:
+                    items.append([])
+                items[-1].append(tok)
+                depth += tok[0] in ("{", "[")
+                depth -= tok[0] in ("}", "]")
+            groups = items
+        pairs = [_yaml_pairs(g) for g in groups]
+        if all(p is not None for p in pairs):
+            for p in pairs:               # earlier mappings win
+                f["merged"] += p
+        else:                             # not a mapping: keep it as a key
+            emit(("key", "<<"))
+            for tok in got:
+                emit(tok)
+
+    def start_anchor(ev):
+        if ev.anchor:
+            recs.append([ev.anchor, [], len(caps), len(stack)])
+
+    def end_anchors():
+        while recs and recs[-1][3] == len(stack):
+            name, toks, _, _ = recs.pop()
+            if toks is not None:
+                anchors[name] = toks
+            else:
+                anchors.pop(name, None)
+
     for ev in parsed:
-        if isinstance(ev, yaml.MappingStartEvent):
-            yield ("{",)
-            stack.append("o")
-            expect_key = True
-        elif isinstance(ev, yaml.MappingEndEvent):
-            stack.pop()
-            yield ("}",)
-            if stack and stack[-1] == "o":
-                expect_key = True
-        elif isinstance(ev, yaml.SequenceStartEvent):
-            yield ("[",)
-            stack.append("a")
-        elif isinstance(ev, yaml.SequenceEndEvent):
-            stack.pop()
-            yield ("]",)
-            if stack and stack[-1] == "o":
-                expect_key = True
-        elif isinstance(ev, (yaml.ScalarEvent, yaml.AliasEvent)):
-            if isinstance(ev, yaml.AliasEvent):
-                kind, text = "alias", "*" + (ev.anchor or "")
+        f = frame()
+        at_key = bool(f and f["t"] == "o" and f["expect_key"])
+        if isinstance(ev, (yaml.MappingStartEvent, yaml.SequenceStartEvent)):
+            value_start()
+            start_anchor(ev)
+            mapping = isinstance(ev, yaml.MappingStartEvent)
+            emit(("{",) if mapping else ("[",))
+            if f and f["t"] == "o":
+                f["expect_key"] = False
+            stack.append({"t": "o" if mapping else "a", "expect_key": mapping,
+                          "seen": set(), "merged": []})
+        elif isinstance(ev, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
+            done = stack.pop()
+            if done["t"] == "o":
+                emitted = set(done["seen"])
+                for key, toks in done["merged"]:
+                    if key not in emitted:    # explicit keys override
+                        emitted.add(key)
+                        emit(("key", key))
+                        for tok in toks:
+                            emit(tok)
+            emit(("}",) if done["t"] == "o" else ("]",))
+            end_anchors()
+            value_done()
+        elif isinstance(ev, yaml.AliasEvent):
+            toks = anchors.get(ev.anchor)
+            if at_key:
+                key = (toks[0][2] if toks and len(toks) == 1
+                       and toks[0][0] == "scalar" else "*" + ev.anchor)
+                emit(("key", key))
+                f["seen"].add(key)
+                f["expect_key"] = False
+                continue
+            value_start()
+            if toks is not None and len(toks) <= left["replay"]:
+                left["replay"] -= len(toks)
+                for tok in toks:
+                    emit(tok)
             else:
-                # PyYAML's own resolver types the scalar, so the schema
-                # agrees with what yaml.safe_load hands a consumer: `yes`,
-                # `off` and `TRUE` are bools, `0x1F` an int, `2026-10-09` a
-                # date. A hand-kept list here called those strings. A
-                # quoted or block scalar resolves to str via `implicit`.
-                text = ev.value
-                tag = ev.tag if ev.tag not in (None, "!") else \
-                    resolver.resolve(yaml.ScalarNode, text, ev.implicit)
-                kind = _YAML_KINDS.get(tag, "str")
-            if stack and stack[-1] == "o" and expect_key:
-                yield ("key", text)
-                expect_key = False
+                emit(("scalar", "alias", "*" + (ev.anchor or "")))
+            value_done()
+        elif isinstance(ev, yaml.ScalarEvent):
+            # PyYAML's own resolver types the scalar, so the schema
+            # agrees with what yaml.safe_load hands a consumer: `yes`,
+            # `off` and `TRUE` are bools, `0x1F` an int, `2026-10-09` a
+            # date. A hand-kept list here called those strings. A
+            # quoted or block scalar resolves to str via `implicit`.
+            text = ev.value
+            tag = ev.tag if ev.tag not in (None, "!") else \
+                resolver.resolve(yaml.ScalarNode, text, ev.implicit)
+            kind = _YAML_KINDS.get(tag, "str")
+            if at_key:
+                f["expect_key"] = False
+                if tag == "tag:yaml.org,2002:merge":
+                    f["merge"] = True
+                else:
+                    emit(("key", text))
+                    f["seen"].add(text)
+                if ev.anchor:
+                    anchors[ev.anchor] = [("scalar", kind, text)]
             else:
-                yield ("scalar", kind, text)
-                if stack and stack[-1] == "o":
-                    expect_key = True
+                value_start()
+                if ev.anchor:
+                    anchors[ev.anchor] = [("scalar", kind, text)]
+                emit(("scalar", kind, text))
+                value_done()
+        if out:
+            yield from out
+            out.clear()
 
 
 # ----------------------------------------------------------- schema driver

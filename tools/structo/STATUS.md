@@ -1,6 +1,6 @@
 # structo Status
 
-Implemented (v0.8.1) and passing tests.
+Implemented (v0.8.2) and passing tests.
 
 - `structo.py` — single-file CLI printing the schema and shape of a data
   file instead of its content. Formats: JSON, JSONL, YAML (via PyYAML —
@@ -25,7 +25,11 @@ Implemented (v0.8.1) and passing tests.
   first-N, deterministic, no RNG). One or two example values per scalar,
   bools included (`e.g. true`) unless seen both ways. YAML scalars are typed by PyYAML's own
   resolver, so `yes`/`off`/`TRUE` are bools and dates are `datetime`,
-  as `yaml.safe_load` returns them.
+  as `yaml.safe_load` returns them. Aliases replay the anchored node and
+  `<<` merge keys merge (explicit keys win, merged keys listed after them),
+  so `b: *x` has x's schema; recording and replay are capped
+  (`YAML_ANCHOR_CAP`, `YAML_REPLAY_CAP`), past which an alias falls back
+  to the pseudo-type `alias`, so an alias bomb stays bounded.
 - CSV/TSV: per-column type, null rate, min/max (numeric or lexicographic;
   omitted for booleans), cardinality (bounded distinct counter, `~` past
   256), exactly 3 sample rows.
@@ -71,7 +75,7 @@ Implemented (v0.8.1) and passing tests.
   CSV header or JSONL record; non-utf-8 TOML, malformed YAML, CSV errors
   and unreadable files are one-line errors with exit 2, not tracebacks.
   A CSV cell of any length is read (the 128 KiB default limit is lifted).
-- Tests: `tests/test_structo.py` (110 tests) over one committed fixture
+- Tests: `tests/test_structo.py` (113 tests) over one committed fixture
   per format plus the generated large files (slow-marked).
 
 Not done / later: XML has no `--path` zoom and no `--select`; no

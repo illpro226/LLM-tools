@@ -1,8 +1,8 @@
 # ISS — budget tests fail under long checkout paths
 
-Status: open
+Status: resolved
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -57,3 +57,5 @@ count against the budget, or degrade).
 
 Nothing yet. Filed from the MCP adapter build (2026-10-29), which ran the full
 suite from a worktree.
+
+Resolved: repomap no longer repeats DIR per line and its estimate rounds up (repomap v0.6.0); structo needed only the test change already made in v0.8.1 (relative fixture path; its header names the path once, so the floor is not O(lines)). `python scripts/test_all.py` passes from a .claude/worktrees checkout (673 tests).
