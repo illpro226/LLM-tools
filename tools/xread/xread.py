@@ -35,7 +35,7 @@ import os
 import re
 import sys
 
-__version__ = "0.8.0"
+__version__ = "0.8.1"
 
 PY_EXTS = {".py", ".pyi"}
 TS_EXTS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"}
@@ -678,6 +678,10 @@ def load(paths, problems=None):
                 data = fh.read()
         except OSError as exc:
             raise XreadError("%s: %s" % (path, exc.strerror or exc))
+        if b"\0" in data[:8192]:
+            # The NUL sniff structo uses: decoding a .pyc or an image with
+            # errors="replace" served U+FFFD junk into context.
+            raise XreadError("%s looks binary; no text to show" % path)
         bad_utf8 = None  # line of the first undecodable byte
         try:
             source = data.decode("utf-8-sig")
@@ -1037,6 +1041,10 @@ def cmd_headings(files, max_tokens, problems=None):
             break
         used += len(line) + 1
         k += 1
+    if k == len(entries):
+        # Nothing left to drop: the outline is already the floor, and a
+        # "0 more entries elided" note claims a loss that did not happen.
+        return top[:k]
     return top[:k] + [elided(len(entries) - k)]
 
 
@@ -1059,7 +1067,7 @@ def main(argv=None):
                         help="expand --lines to the enclosing function/class")
     parser.add_argument("--query", metavar="TEXT",
                         help="print the top keyword-scoring blocks")
-    parser.add_argument("--top", type=int, metavar="N", default=DEFAULT_TOP,
+    parser.add_argument("--top", type=int, metavar="N", default=None,
                         help="query mode: blocks to return (default %d)"
                              % DEFAULT_TOP)
     parser.add_argument("--headings", action="store_true",
@@ -1073,11 +1081,32 @@ def main(argv=None):
     parser.add_argument("--version", action="version",
                         version="xread %s" % __version__)
     args = parser.parse_args(argv)
-    if args.top < 1:
+    if args.top is not None and args.top < 1:
         # scored[:-1] silently dropped the last block, scored[:0] all.
         parser.error("--top must be at least 1")
+    # Usage errors, not silent fallbacks (the same messages as structo): a
+    # negative budget ran the ladder, an empty --query fell back to
+    # --headings, and a modifier without its mode was ignored.
+    if args.max_tokens < 0:
+        parser.error("--max-tokens must be 0 (unbounded) or more")
+    if args.query is not None and not args.query.strip():
+        parser.error("empty --query")
+    if args.scope and not args.lines:
+        parser.error("--scope only applies to --lines")
+    if args.top is not None and args.query is None:
+        parser.error("--top only applies to --query")
+    if args.top is None:
+        args.top = DEFAULT_TOP
+    # Two spellings of one file (a.py ./a.py) are read once.
+    seen, paths = set(), []
+    for path in args.paths:
+        key = os.path.normcase(os.path.realpath(path))
+        if key not in seen:
+            seen.add(key)
+            paths.append(path)
+    args.paths = paths
 
-    modes = [bool(args.symbol), bool(args.lines), bool(args.query),
+    modes = [bool(args.symbol), bool(args.lines), args.query is not None,
              args.headings]
     if sum(modes) > 1:
         parser.error("at most one of --symbol, --lines, --query, "

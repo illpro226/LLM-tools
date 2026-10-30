@@ -1,5 +1,16 @@
 # xread Changelog
 
+- 2026-10-29: v0.8.1 - wave-3 papercuts. **Flags:** a negative
+  `--max-tokens`, `--query ''` (as `'   '` already was), `--scope` without
+  `--lines` and `--top` without `--query` are usage errors (exit 2, the
+  same messages as structo) instead of running the ladder, falling back to
+  `--headings` or being ignored; `a.py ./a.py` reads the file once.
+  **Binary files:** a NUL byte in the first 8 KiB exits 2 with
+  `xread: PATH looks binary; no text to show` (structo's sniff) rather
+  than serving U+FFFD junk. **`--headings`:** when the outline is already
+  the floor, no `(… 0 more outline entries elided …)` note. 13 new tests
+  (95 total).
+
 - 2026-10-29: v0.8.0 - **Partial failures no longer discard what resolved.**
   One file that did not parse ended a multi-file call (`xread a.py
   latin1.py --symbol f` printed nothing, though `f` is in `a.py`), and the

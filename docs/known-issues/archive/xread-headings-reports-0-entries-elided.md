@@ -1,9 +1,9 @@
 # ISS — xread `--headings` announces "0 more outline entries elided"
 
-Status: open
+Status: resolved
 Severity: papercut
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -28,3 +28,5 @@ It keeps at least one entry and never checks for `n == 0`.
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 xread/structo audit.
+
+Resolved: the last rung returns the outline alone when nothing was dropped, xread v0.8.1

@@ -948,3 +948,65 @@ def test_one_missing_symbol_keeps_the_found_ones(tmp_path, capsys):
     code, out, err = run([str(a), "--symbol", "nope"], capsys)
     assert (code, out) == (2, "")
     assert err.strip() == "xread: symbol not found: nope"
+
+
+# ---- wave-3 papercuts (docs/known-issues/archive/xread-*.md)
+
+
+def _pyfile(tmp_path):
+    p = tmp_path / "a.py"
+    p.write_text("def f():\n    pass\n", encoding="utf-8")
+    return str(p)
+
+
+@pytest.mark.parametrize("extra,msg", [
+    (["--max-tokens", "-1"], "--max-tokens must be 0 (unbounded) or more"),
+    (["--query", ""], "empty --query"),
+    (["--query", "   "], "empty --query"),
+    (["--scope"], "--scope only applies to --lines"),
+    (["--lines", "1-2", "--top", "2"], "--top only applies to --query"),
+    (["--query", "f", "--top", "0"], "--top must be at least 1"),
+])
+def test_bad_flag_values_are_usage_errors(tmp_path, capsys, extra, msg):
+    with pytest.raises(SystemExit) as exc:
+        xread.main([_pyfile(tmp_path)] + extra)
+    assert exc.value.code == 2
+    assert msg in capsys.readouterr().err
+
+
+def test_top_with_query_still_works(tmp_path, capsys):
+    code, out, _ = run([_pyfile(tmp_path), "--query", "pass", "--top", "1"],
+                       capsys)
+    assert code == 0 and "pass" in out
+
+
+def test_same_file_twice_is_read_once(tmp_path, capsys, monkeypatch):
+    _pyfile(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    code, out, _ = run(["a.py", "./a.py", "--lines", "1-2"], capsys)
+    assert code == 0 and out.count("def f") == 1
+
+
+def test_headings_floor_has_no_zero_elided_note(tmp_path, capsys):
+    p = tmp_path / "doc.md"
+    p.write_text("# T\n\nbody\n", encoding="utf-8")
+    code, out, _ = run([str(p), "--headings", "--max-tokens", "1"], capsys)
+    assert code == 0 and "# T" in out and "elided" not in out
+
+
+def test_headings_still_counts_real_elisions(tmp_path, capsys):
+    p = tmp_path / "doc.md"
+    p.write_text("".join("# heading number %d\n" % i for i in range(40)),
+                 encoding="utf-8")
+    code, out, _ = run([str(p), "--headings", "--max-tokens", "20"], capsys)
+    assert code == 0 and re.search(r"\(… [1-9]\d* more outline entries", out)
+
+
+@pytest.mark.parametrize("mode", [["--query", "binary"], ["--lines", "1-1"],
+                                  ["--headings"]])
+def test_binary_file_is_refused(tmp_path, capsys, mode):
+    p = tmp_path / "bin.dat"
+    p.write_bytes(bytes([0, 1, 2]) + b"binary" + bytes([255, 254]))
+    code, out, err = run([str(p)] + mode, capsys)
+    assert code == 2 and out == ""
+    assert "bin.dat looks binary" in err

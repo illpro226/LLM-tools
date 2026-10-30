@@ -1,9 +1,9 @@
 # ISS — xread accepts nonsensical flags silently
 
-Status: open
+Status: resolved
 Severity: papercut
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -39,3 +39,5 @@ argparse `type=int` with no range check. `if args.query` treats `''` as
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 xread/structo audit.
+
+Resolved: negative `--max-tokens`, empty `--query`, `--scope` without `--lines` and `--top` without `--query` are argparse usage errors (exit 2, same messages as structo); two spellings of one file are read once, xread v0.8.1
