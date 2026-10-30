@@ -1,6 +1,6 @@
 # codediff Status
 
-Implemented (v0.7.0, 2026-10-29). Single-file CLI (`codediff.py`) with 106
+Implemented (v0.7.1, 2026-10-30). Single-file CLI (`codediff.py`) with 112
 tests in `tests/` against scripted temp repos (built once per session
 and copied; codediff runs in-process except two entry-point tests); requires `git` and the
 sibling `repoindex` package (`repoindex.extract`). Python, JS/TS, Go and Rust (symbols only)

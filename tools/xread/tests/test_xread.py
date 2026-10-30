@@ -876,6 +876,17 @@ def test_ts_regex_literal_brace_does_not_swallow_file(tmp_path, capsys):
                    "%s:7  function b [7-9]" % p]
 
 
+def test_ts_division_after_a_literal_is_not_a_regex(tmp_path, capsys):
+    # `"8" / 2; z = {a: 1 / 3}` read `/ 2; z = {a: 1 /` as a regex: the `{`
+    # vanished, the `}` stayed, and f ended a line early (conformance/).
+    p = tmp_path / "d.ts"
+    p.write_text('function f() {\n  y = "8" / 2; z = {a: 1 / 3};\n'
+                 "  return 1;\n}\nfunction g() {\n  return 2;\n}\n",
+                 encoding="utf-8")
+    out = ok([str(p), "--headings"], capsys).splitlines()
+    assert out == ["%s:1  function f [1-4]" % p, "%s:5  function g [5-7]" % p]
+
+
 def test_ts_private_methods_and_anonymous_default_exports(tmp_path, capsys):
     # known-issue xread-ts-misses-private-methods-and-default-exports
     p = tmp_path / "r4.ts"

@@ -91,11 +91,11 @@ the suite.
   and record whether the core four get reached for more often.
 - Retire `doc/` and `START.md`, or write down why they stay.
 - Review follow-ups (suggestions, not decided):
-  - One shared copy of duplicated code, or a test that fails when copies
-    differ. The JS scanner is in xread, repomap, repoindex and codediff, and
-    each copy got its own regex-literal fix in the 2026-10-29 round; reconcile
-    them first. `_git`/`fit` are repeated. Two of the bugs were copies drifting. The Rust scanner is now in 2 tools
-    (`xread.parse_rust`, `repoindex.extract._extract_rust`) and adds to that.
+  - Duplicated code: the JS/TS scanner copies were reconciled on 2026-10-30
+    and are now held together by `conformance/` (ADR 0012). Still without a
+    check: `_git`/`fit`, and the Rust scanner (`xread.parse_rust`,
+    `repoindex.extract._extract_rust`). Either can get a suite in
+    `conformance/` in the same way.
   - A shared odd-input fixture set (BOM, CRLF, `\f`, spaces/quotes in
     paths, binary, empty) run against every tool.
   - One suite rule: exit 0 = found, 1 = none, 2 = error, never a traceback.

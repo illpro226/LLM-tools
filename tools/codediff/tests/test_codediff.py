@@ -229,6 +229,21 @@ def test_code_skeleton_keeps_literals(lang, before, after, mechanical):
     assert same is mechanical
 
 
+@pytest.mark.parametrize("src,end", [
+    # The `}` of a regex literal closed the body: a span ended at line 2.
+    ("function f() {\n  const re = /\\}/g;\n  return re;\n}\n", 4),
+    ("function f() {\n  if (/[/}]/.test(s)) {}\n  return 1;\n}\n", 4),
+    ("function f() {\n  return /}/;\n}\n", 3),
+    # Division stays division, also after a string or a regex.
+    ('function f() {\n  y = "8" / 2; z = {a: 1 / 3};\n}\n', 3),
+    ("function f() {\n  y = /a/ / 2; z = {a: 1 / 3};\n}\n", 3),
+    # A JSX closing tag is not a regex (`<` no longer permits one).
+    ("function f() {\n  return <p>a</p>{b && <i/>};\n}\n", 3),
+])
+def test_brace_end_reads_js_regex_literals(src, end):
+    assert codediff._brace_end(src, 0, 1, "javascript") == end
+
+
 def test_mechanical_imports_reshuffled(repo):
     out = run(repo).stdout
     app_lines = [l for l in out.splitlines() if "src/app.py" in l]

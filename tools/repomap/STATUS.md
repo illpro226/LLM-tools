@@ -1,6 +1,6 @@
 # repomap Status
 
-Implemented (v0.6.4) and passing tests.
+Implemented (v0.6.5) and passing tests.
 
 - `repomap.py` — single-file, stdlib-only CLI covering the PRD surface:
   DIR named once in the header, every path below relative to it
@@ -40,7 +40,7 @@ Implemented (v0.6.4) and passing tests.
   (ADR-005). The ranker function is the seam where it slots in.
 - `--max-tokens` defaults to 3000 rather than unbounded (docs/decisions/0005);
   `--max-tokens 0` restores unbounded output.
-- Tests: `tests/test_repomap.py` (45 tests) against the multi-language
+- Tests: `tests/test_repomap.py` (46 tests) against the multi-language
   fixture repo in `tests/fixtures/repo/` (Python, TS, Go, Rust, C, Lua
   fallback, vendored/generated/gitignored dirs).
 

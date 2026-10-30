@@ -1,6 +1,6 @@
 # repoindex Status
 
-Implemented (v0.1.14) and passing tests.
+Implemented (v0.1.15) and passing tests.
 
 - `repoindex/` — importable package: `extract.py` (pure, filesystem-free
   `extract(path, source, lang=None) -> ExtractedFile`, ADR-006), `resolve.py`
@@ -45,7 +45,7 @@ Implemented (v0.1.14) and passing tests.
   closing brace, or the `;` of a brace-less declaration), from brace
   counting over code with strings, comments, template literals, regex
   literals (JS) and runes/raw strings (Go) removed.
-- Tests: `tests/test_repoindex.py` (93 tests) against a shared fixture repo
+- Tests: `tests/test_repoindex.py` (94 tests) against a shared fixture repo
   (`tests/fixtures/repo/`) covering every relationship kind — a call cycle,
   an import cycle (`py/cyc_a.py` <-> `py/cyc_b.py`, added for `rq findcycles`),
   a dynamic/getattr call, an ambiguous bare name, reads/writes, a resolvable

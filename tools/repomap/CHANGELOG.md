@@ -1,5 +1,12 @@
 # repomap Changelog
 
+- 2026-10-30: v0.6.5 — **a `/` after a string or regex literal is a
+  division.** In `b: "8" / 2 }; const c = 1 / 3;` the `/` opened a regex
+  that ate the `}`, the depth stayed at 1, and every later top-level
+  symbol in the file was hidden. `instanceof` now permits a regex, and
+  regex flags may contain `$`, as in the other copies. The four JS/TS scanner copies (xread, repomap, repoindex, codediff) are now checked against one corpus by `conformance/` (ADR 0012).
+  1 new test (46 total).
+
 - 2026-10-29: v0.6.4 — **a negative `--max-tokens` meant unbounded**
   (`max(0, N)`), so a typo like `-1` lifted the cap with no note (~100k
   tokens on a 3,000-file tree). N < 0 is now refused with exit 2

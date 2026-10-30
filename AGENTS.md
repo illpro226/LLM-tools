@@ -31,7 +31,8 @@ status: python scripts/check_status.py .
 env:    python scripts/check_env.py .
 ```
 
-`test_all.py` runs all nine suites plus `mcp/` (`--archived` adds rq/testmap). One tool:
+`test_all.py` runs all nine suites plus `mcp/` and `conformance/` (code copied
+between tools must agree, `docs/decisions/0012`; `--archived` adds rq/testmap). One tool:
 `cd tools/<name>` then `python -m pytest`; archived ones from `archive/<name>/`. `--help`
 carries the current flags, so they are not restated anywhere.
 

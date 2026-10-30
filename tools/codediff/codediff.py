@@ -45,7 +45,7 @@ try:
 except ImportError:  # pragma: no cover - Python < 3.11
     tomllib = None
 
-__version__ = "0.7.0"
+__version__ = "0.7.1"
 
 # ADR-007: the token cap is on by default. A pre-commit summary is read
 # while the context already holds the work that produced the diff, so it
@@ -440,6 +440,8 @@ def _brace_end(src, i, line, lang):
     starting at src[i]; `line` (the start) when the header ends first — a
     `;`, or the end of a line outside every paren, before any `{`."""
     n, parens, depth, cur = len(src), 0, 0, line
+    js = lang in ("javascript", "typescript")
+    last, word_open = "", False  # previous token, as in _code_skeleton
     while i < n:
         ch = src[i]
         nxt = src[i + 1] if i + 1 < n else ""
@@ -457,11 +459,14 @@ def _brace_end(src, i, line, lang):
             cur += src.count("\n", i, j)
             i = j
             continue
-        elif ch in "'\"`":
+        elif ch in "'\"`" or (js and ch == "/" and _regex_can_start(last)):
+            # A regex is a literal too: the `}` of `/\}/` closed the body.
             j = _literal_end(src, i, escapes=not (ch == "`" and lang == "go"))
-            cur += src.count("\n", i, j)
-            i = j
-            continue
+            if j != -1:
+                cur += src.count("\n", i, j)
+                last, word_open = '"', False
+                i = j
+                continue
         elif ch in "([":
             parens += 1
         elif ch in ")]":
@@ -474,6 +479,12 @@ def _brace_end(src, i, line, lang):
             depth -= 1
             if depth == 0:
                 return cur
+        if ch.isspace():
+            word_open = False
+        else:
+            is_word = ch.isalnum() or ch in "_$"
+            last = last + ch if is_word and word_open else ch
+            word_open = is_word
         i += 1
     return line
 
@@ -680,13 +691,16 @@ def _mechanical_kind(before_src, after_src, ef_b, ef_a, lang):
 
 # A `/` after one of these (or at the start) opens a JS regex literal, not a
 # division: the classic heuristic, good enough because a miss only keeps text.
-_REGEX_PRECEDERS = set("(,=:[!&|?{};+-*%<>~^")
+_REGEX_PRECEDERS = set("(,=:[!&|?{};+-*%~^")
 _REGEX_KEYWORDS = ("return", "typeof", "case", "do", "else", "in", "of",
-                   "new", "delete", "void", "throw", "yield", "await")
+                   "new", "delete", "void", "throw", "yield", "await",
+                   "instanceof")
 
 
-def _code_skeleton(src, lang):
-    """`src` without comments or whitespace, literals kept verbatim.
+def _code_skeleton(src, lang, literals=True):
+    """`src` without comments or whitespace, literals kept verbatim (or
+    dropped with `literals=False`: the view conformance/ compares with the
+    other tools' JS/TS scanners).
 
     One pass that knows where strings, template literals and regex literals
     end, so a `//` inside `"https://..."` is text and not a comment. A regex
@@ -715,10 +729,12 @@ def _code_skeleton(src, lang):
             continue
         if ch in "'\"`" or (js and ch == "/" and _regex_can_start(last)):
             j = _literal_end(src, i, escapes=not (ch == "`" and lang == "go"))
-            out.append(src[i:j])
-            last, word_open = '"', False
-            i = j
-            continue
+            if j != -1:
+                if literals:
+                    out.append(src[i:j])
+                last, word_open = '"', False
+                i = j
+                continue
         out.append(ch)
         is_word = ch.isalnum() or ch in "_$"
         last = last + ch if is_word and word_open else ch
@@ -734,10 +750,11 @@ def _regex_can_start(last):
 def _literal_end(src, i, escapes=True):
     """Index just past the literal opening at src[i].
 
-    Quotes and regexes stop at a newline (unterminated: the rest of the
-    line is kept as text, which can only make a change look less
-    mechanical); backticks span lines. Inside a regex, `/` in a `[...]`
-    class does not close it.
+    Quotes stop at a newline (unterminated: the rest of the line is kept as
+    text, which can only make a change look less mechanical); backticks
+    span lines. Inside a regex, `/` in a `[...]` class does not close it,
+    and a regex with no closing `/` on its line gives -1: the `/` was a
+    division, as the other tools' scanners read it.
     """
     quote, j, n = src[i], i + 1, len(src)
     in_class = False
@@ -747,18 +764,21 @@ def _literal_end(src, i, escapes=True):
             j += 2
             continue
         if c == "\n" and quote != "`":
-            return j
+            return -1 if quote == "/" else j
         if quote == "/":
             if c == "[":
                 in_class = True
             elif c == "]":
                 in_class = False
             elif c == "/" and not in_class:
-                return j + 1
+                j += 1
+                while j < n and (src[j].isalnum() or src[j] in "_$"):
+                    j += 1  # flags belong to the literal
+                return j
         elif c == quote:
             return j + 1
         j += 1
-    return n
+    return -1 if quote == "/" else n
 
 
 def _is_test_symbol(name, sym):

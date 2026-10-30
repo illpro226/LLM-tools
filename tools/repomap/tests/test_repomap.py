@@ -580,6 +580,16 @@ def test_ts_regex_literal_brace_does_not_hide_later_symbols(tmp_path, capsys):
         assert "function %s()" % name in out, out
 
 
+def test_ts_division_after_a_literal_is_not_a_regex(tmp_path, capsys):
+    # `"8" / 2 }; c = 1 / 3` read `/ 2 }; c = 1 /` as a regex: the `}` was
+    # dropped, the depth stayed 1, and the next function was hidden.
+    root = _mini(tmp_path, {"t.ts": "export const o = {a: 1,\n"
+                                    '  b: "8" / 2 }; const c = 1 / 3;\n'
+                                    "export function shown() {}\n"})
+    out = run([root, "--max-tokens", "0"], capsys)[1]
+    assert "function shown()" in out, out
+
+
 def test_c_scanner_keeps_division_braces(tmp_path, capsys):
     # Regex literals are a JS/TS rule; C's scanner is unchanged.
     root = _mini(tmp_path, {"m.c": "int f(int a) { return a / 2; }\n"
