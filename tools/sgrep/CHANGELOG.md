@@ -1,5 +1,12 @@
 # sgrep Changelog
 
+- 2026-10-29: v0.8.1 — **`-e PATTERN` was an argparse error**, and it is
+  the grep/rg reflex for a pattern that starts with `-`. `-e/--regexp`
+  now sets the pattern (repeatable, any match), and every positional is then
+  a PATH. `-e -foo` works as in grep. `sgrep -foo .` still fails, but the
+  error now says `use -e PATTERN or -- PATTERN`. **A negative
+  `--max-tokens` printed a one-row stub with exit 0**; it is now refused with
+  exit 2 (`must be >= 0`), as in repomap v0.6.4. 6 new tests (67 total).
 - 2026-10-29: v0.8.0 — caps now announce what they hid.
   **`--counts-only` dropped rows under the budget silently**; it now
   prints the `(+N more files with M matches)` marker the other modes use.

@@ -29,7 +29,7 @@ import subprocess
 import sys
 import threading
 
-__version__ = "0.8.0"
+__version__ = "0.8.1"
 
 SHOW_ALL_LIMIT = 5    # files with <= this many matching lines show them all
 REPRESENTATIVES = 3   # distinct lines shown when a file exceeds the limit
@@ -493,18 +493,40 @@ def apply_budget(ranked, files, args):
 
 # --------------------------------------------------------------------- CLI
 
+def _budget(text):
+    """--max-tokens: 0 is the documented "unbounded"; a negative value was
+    either a stub or unbounded depending on the tool, so it is refused."""
+    n = int(text)
+    if n < 0:
+        raise argparse.ArgumentTypeError("must be >= 0 (0 = unbounded)")
+    return n
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        # `sgrep -foo .` reads -foo as an option; say how to search for it.
+        if "unrecognized arguments: -" in message:
+            message += ("; for a pattern starting with '-', use "
+                        "-e PATTERN or -- PATTERN")
+        super().error(message)
+
+
 def main(argv=None):
     try:  # error text carries the same non-ASCII punctuation as output;
         # a cp1252 console default turns it into invalid UTF-8 bytes
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     except (AttributeError, ValueError):
         pass
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         prog="sgrep",
         description="ripgrep wrapper that condenses results into a ranked, "
                     "deduplicated digest")
-    parser.add_argument("pattern")
+    parser.add_argument("pattern", nargs="?")
     parser.add_argument("paths", nargs="*", metavar="PATH")
+    parser.add_argument("-e", "--regexp", action="append", metavar="PATTERN",
+                        help="pattern to search for (repeatable; any match); "
+                             "every positional is then a PATH. Use it for a "
+                             "pattern that starts with '-'")
     parser.add_argument("-i", "--ignore-case", action="store_true")
     parser.add_argument("-F", "--fixed-strings", action="store_true")
     parser.add_argument("-w", "--word-regexp", action="store_true")
@@ -535,7 +557,7 @@ def main(argv=None):
                              "--max-tokens it refuses (exit 2) rather than "
                              "drop rows; pass --max-tokens 0 when piping a "
                              "large result")
-    parser.add_argument("--max-tokens", type=int, metavar="N",
+    parser.add_argument("--max-tokens", type=_budget, metavar="N",
                         default=DEFAULT_MAX_TOKENS,
                         help="cap output; reduces context, then matches per "
                              "file, then files (default: %d, 0 = unbounded)"
@@ -546,7 +568,24 @@ def main(argv=None):
                         metavar="BIN", help="ripgrep binary to use")
     parser.add_argument("--version", action="version",
                         version="sgrep %s" % __version__)
+    # grep reads `-e -foo` as the pattern -foo; argparse would call -foo an
+    # option, so bind -e to its next token before parsing.
+    argv, raw = [], list(sys.argv[1:] if argv is None else argv)
+    while raw:
+        tok = raw.pop(0)
+        if tok == "--":
+            argv += [tok] + raw
+            break
+        if tok in ("-e", "--regexp") and raw:
+            tok = "--regexp=" + raw.pop(0)
+        argv.append(tok)
     args = parser.parse_args(argv)
+    if args.regexp:
+        if args.pattern is not None:
+            args.paths.insert(0, args.pattern)
+    elif args.pattern is None:
+        parser.error("a PATTERN is required (-e PATTERN for one starting "
+                     "with '-')")
     if args.plain and (args.files_only or args.counts_only or args.context):
         parser.error("--plain prints every match line; it does not combine "
                      "with --files-only, --counts-only or -C")
@@ -564,7 +603,12 @@ def main(argv=None):
         tail += ["-g", g]
     if args.context:
         tail += ["-C", str(args.context)]
-    tail += ["--", args.pattern] + args.paths
+    if args.regexp:
+        for p in args.regexp:
+            tail += ["-e", p]
+        tail += ["--"] + args.paths
+    else:
+        tail += ["--", args.pattern] + args.paths
 
     try:
         weights, extra = load_config(args.config)

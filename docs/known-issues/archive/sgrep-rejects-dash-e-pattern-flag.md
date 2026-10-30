@@ -33,3 +33,5 @@ leading `-` token as an option.
 ## What changed
 
 Nothing yet. Filed from the 2026-10-29 sgrep/repomap audit.
+
+Resolved: `-e/--regexp PATTERN` (repeatable) sets the pattern, `-e -foo` works, and the unrecognized-argument error names `-e PATTERN or -- PATTERN`; sgrep v0.8.1

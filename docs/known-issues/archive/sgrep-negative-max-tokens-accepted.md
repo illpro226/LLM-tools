@@ -28,3 +28,5 @@ Expected: argparse rejects N < 0 (`--max-tokens must be >= 0`), with exit 2.
 ## What changed
 
 Nothing yet. Filed from the 2026-10-29 sgrep/repomap audit.
+
+Resolved: argparse refuses N < 0 with exit 2 (`must be >= 0 (0 = unbounded)`), matching repomap; sgrep v0.8.1
