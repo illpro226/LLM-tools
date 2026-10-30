@@ -1,5 +1,44 @@
 # xread Changelog
 
+- 2026-10-29: v0.8.0 - **Partial failures no longer discard what resolved.**
+  One file that did not parse ended a multi-file call (`xread a.py
+  latin1.py --symbol f` printed nothing, though `f` is in `a.py`), and the
+  error named no file: `python parse error: invalid character '�'
+  (<unknown>, line 1)`. One missing `--symbol` likewise threw away every
+  name that was found. Now, as sgrep does: the results print, each failure
+  follows on stderr as `xread: PATH: python parse error (line N): ...` or
+  `xread: symbol not found: NAME`, and the exit is 2. `--headings` puts a
+  failed file's error inline in its place in the outline. A file that is
+  not valid UTF-8 says so with the line of the first bad byte instead of
+  reporting the U+FFFD that decoding substituted. `--lines`/`--query` still
+  serve such a file's text and only note the parse error. When nothing at
+  all resolves the call fails as before. 2 new tests (82 total)
+  (known-issues xread-one-unparseable-file-aborts-multi-file-call,
+  xread-one-missing-symbol-discards-the-found-ones).
+- 2026-10-29: v0.7.3 - **Markdown: `#` lines in front matter and HTML
+  comments were headings, and setext headings were not.** A YAML comment in
+  Jekyll/Hugo front matter became the file's top heading, pushing every real
+  section a level deeper. `parse_markdown` now skips a `---`/`+++` front
+  matter block that opens on line 1 and closes, skips `<!-- ... -->`
+  comments, and reads `Title` over `===`/`---` as an h1/h2 (a `---` after a
+  blank line stays a thematic break). 1 new test (80 total) (known-issue
+  xread-markdown-front-matter-comments-read-as-headings).
+- 2026-10-29: v0.7.2 - **JS/TS `#private` methods and anonymous default
+  exports were invisible.** `#priv() {}` failed the method pattern (no `#`
+  allowed), and `export default function () {}` / `export default class
+  {}` had no name to capture, so neither reached the outline or `--symbol`.
+  Method and field-arrow names may now start with `#`, and an anonymous
+  default export is named `default`. `export default class extends Base`
+  is no longer misnamed `extends`. 1 new test (79 total) (known-issue
+  xread-ts-misses-private-methods-and-default-exports).
+- 2026-10-29: v0.7.1 - **A `{` in a JS/TS regex literal swallowed the rest of
+  the file.** `const re = /\{/g;` opened an unbalanced brace, so the constant
+  spanned to EOF and every later declaration nested under it. The scanner now
+  blanks regex literals like strings: a `/` is a regex where an operand is
+  expected (line start, after `(,=:[!&|?{};+-*%~^`, or after `return`/`typeof`/
+  `case`/... keywords), ends at the next unescaped `/` outside a `[...]` class
+  plus flags, and is a division if the line has no closing `/`. 1 new test
+  (78 total) (known-issue xread-ts-regex-literal-brace-swallows-file).
 - 2026-10-21: v0.7.0 - **`--symbol` reads Rust.** `.rs` files had no parser, so
   `xread FILE.rs --symbol NAME` refused with `unsupported file type` and a 30 KB
   file could only be read in two calls (sgrep, then Read). `parse_rust` finds

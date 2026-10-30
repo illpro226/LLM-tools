@@ -25,3 +25,5 @@ Not verified. `_TS_METHOD` presumably requires an identifier-start character
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 xread/structo audit.
+
+Resolved: TS method names may start with `#`; anonymous default exports are named `default`, xread v0.7.2

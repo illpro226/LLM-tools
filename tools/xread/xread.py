@@ -35,7 +35,7 @@ import os
 import re
 import sys
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 
 PY_EXTS = {".py", ".pyi"}
 TS_EXTS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"}
@@ -150,7 +150,9 @@ def parse_python(source, lines):
     try:
         visit(ast.parse(source), "")
     except SyntaxError as exc:
-        raise XreadError("python parse error: %s" % exc)
+        # load() prefixes the path; ast's own "(<unknown>, line N)" named none.
+        raise XreadError("python parse error (line %s): %s"
+                         % (exc.lineno, exc.msg))
     return symbols
 
 
@@ -163,7 +165,7 @@ def parse_python(source, lines):
 _TS_DECLS = (
     ("class", re.compile(
         r"^(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?"
-        r"class\s+([A-Za-z_$][\w$]*)")),
+        r"class\s+(?!(?:extends|implements)\b)([A-Za-z_$][\w$]*)")),
     ("interface", re.compile(
         r"^(?:export\s+)?(?:declare\s+)?interface\s+([A-Za-z_$][\w$]*)")),
     ("enum", re.compile(
@@ -181,6 +183,12 @@ _TS_DECLS = (
         r"\s*=\s*(?:async\s+)?function\b")),
     ("type", re.compile(
         r"^(?:export\s+)?type\s+([A-Za-z_$][\w$]*)\s*=")),
+    # Anonymous default exports: the empty group names them `default`,
+    # the name `import x from` binds and the one an agent would ask for.
+    ("function", re.compile(
+        r"^export\s+default\s+(?:async\s+)?function\s*\*?\s*()(?=[(<])")),
+    ("class", re.compile(
+        r"^export\s+default\s+(?:abstract\s+)?class()\s*(?:\{|extends\b)")),
 )
 # Module-level `const X = ...` that is not a function: a config object, a
 # lookup table, `new Set([...])`, `cache(async () => ...)`. Matched only at
@@ -190,13 +198,55 @@ _TS_CONST = re.compile(
 
 _TS_METHOD = re.compile(
     r"^(?:(?:public|private|protected|static|readonly|async|override|get|set)"
-    r"\s+|\*\s*)*([A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\s*\(")
+    r"\s+|\*\s*)*(#?[A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\s*\(")
 _TS_FIELD_FN = re.compile(
     r"^(?:(?:public|private|protected|static|readonly)\s+)*"
-    r"([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?\([^)]*\)?[^;]*=>")
+    r"(#?[A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?\([^)]*\)?[^;]*=>")
 _TS_KEYWORDS = {"if", "for", "while", "switch", "catch", "return", "new",
                 "function", "typeof", "delete", "void", "do", "else",
                 "throw", "await", "yield", "super", "this"}
+
+
+# A `/` starts a regex literal, not a division, where an operand is expected:
+# at the start of the line, after an operator or opening bracket, or after a
+# keyword such as `return`. `)`, `]`, `}`, identifiers and numbers precede a
+# division. `<` and `>` are left out so JSX closing tags (`</a>`) stay code.
+_TS_REGEX_PREV = set("(,=:[!&|?{};+-*%~^")
+_TS_REGEX_KEYWORDS = re.compile(
+    r"(?:^|[^\w$])(?:return|typeof|case|do|else|in|of|void|yield|await|"
+    r"delete|throw|new)\s*$")
+
+
+def _regex_can_start(out):
+    prev = "".join(out).rstrip()
+    return (not prev or prev[-1] in _TS_REGEX_PREV
+            or bool(_TS_REGEX_KEYWORDS.search(prev)))
+
+
+def _regex_end(line, i):
+    """Index just past the regex literal (and flags) opening at line[i].
+
+    -1 when the line has no closing `/`: a regex cannot span lines, so the
+    `/` was a division after all. A `/` inside a `[...]` class does not
+    close the literal (`/[/]/`).
+    """
+    j, n, in_class = i + 1, len(line), False
+    while j < n:
+        c = line[j]
+        if c == "\\":
+            j += 2
+            continue
+        if c == "[":
+            in_class = True
+        elif c == "]":
+            in_class = False
+        elif c == "/" and not in_class:
+            j += 1
+            while j < n and (line[j].isalnum() or line[j] in "_$"):
+                j += 1
+            return j
+        j += 1
+    return -1
 
 
 def _strip_ts_noise(line, state):
@@ -218,6 +268,11 @@ def _strip_ts_noise(line, state):
             state["comment"] = True
             i += 2
             continue
+        if ch == "/" and _regex_can_start(out):
+            end = _regex_end(line, i)
+            if end != -1:  # no closing `/` on the line: it was division
+                i = end
+                continue
         if ch in "'\"`":
             quote, j = ch, i + 1
             while j < n:
@@ -279,7 +334,7 @@ def parse_ts(source, lines):
             for kind, rx in _TS_DECLS:
                 m = rx.match(code)
                 if m:
-                    decl = (kind, m.group(1))
+                    decl = (kind, m.group(1) or "default")
                     break
         if decl is None and not stack and depth == 0 and pdepth == 0:
             m = _TS_CONST.match(code)
@@ -470,10 +525,42 @@ _MD_HEADING = re.compile(r"^(#{1,6})\s+(.+?)(?:\s+#+)?\s*$")
 _MD_FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 
 
+_MD_COMMENT_OPEN = re.compile(r"^ {0,3}<!--")
+_MD_SETEXT = re.compile(r"^ {0,3}(=+|-+)\s*$")
+# A line that cannot be the text of a setext heading: blank, indented code,
+# a list item, a quote, a table row, an HTML line, or an ATX heading.
+_MD_NOT_PARA = re.compile(r"^(?:\s*$| {4}|\t|\s*(?:[-*+>|<#]|\d+[.)])(?:\s|$))")
+
+
+def _front_matter_end(lines):
+    """Last line (1-based) of a YAML `---` / TOML `+++` front matter, or 0."""
+    if not lines or lines[0].strip() not in ("---", "+++"):
+        return 0
+    closers = ("---", "...") if lines[0].strip() == "---" else ("+++",)
+    for i, line in enumerate(lines[1:], 2):
+        if line.strip() in closers:
+            return i
+    return 0  # unclosed: a thematic break, not front matter
+
+
 def parse_markdown(source, lines):
     headings = []
     fence = None  # (char, length) of the open fence
+    # Front matter is YAML/TOML, and an HTML comment is hidden text: a `#`
+    # line in either is a comment or commented-out text, not a heading.
+    skip_to = _front_matter_end(lines)
+    in_comment = False
+    prev_para = None  # (line number, text) of a line a setext rule can underline
     for i, line in enumerate(lines, 1):
+        para, prev_para = prev_para, None
+        if i <= skip_to:
+            continue
+        if in_comment:
+            in_comment = "-->" not in line
+            continue
+        if fence is None and _MD_COMMENT_OPEN.match(line):
+            in_comment = "-->" not in line[line.find("<!--") + 4:]
+            continue
         m = _MD_FENCE.match(line)
         if m:
             run = m.group(1)
@@ -496,6 +583,19 @@ def parse_markdown(source, lines):
                              "kind": "h%d" % len(m.group(1)),
                              "level": len(m.group(1)),
                              "start": i, "end": len(lines), "top": True})
+            continue
+        # Setext: `Title` over `===` (h1) or `---` (h2). After a blank line
+        # `---` is a thematic break, which `para` being None rules out.
+        m = _MD_SETEXT.match(line)
+        if m and para:
+            name = para[1].strip()
+            level = 1 if m.group(1)[0] == "=" else 2
+            headings.append({"name": name, "qual": name, "kind": "h%d" % level,
+                             "level": level, "start": para[0],
+                             "end": len(lines), "top": True})
+            continue
+        if not _MD_NOT_PARA.match(line):
+            prev_para = (i, line)
     for idx, h in enumerate(headings):  # section ends before the next
         for nxt in headings[idx + 1:]:  # heading at the same level or higher
             if nxt["level"] <= h["level"]:
@@ -556,8 +656,13 @@ def parser_for(path):
     return None
 
 
-def load(paths):
-    """Return [(path, lines, symbols|None)] in argument order."""
+def load(paths, problems=None):
+    """Return [(path, lines, symbols|None)] in argument order.
+
+    With a `problems` dict, a file that does not parse gets no symbols and
+    its error is recorded under its path, so one bad file no longer ends a
+    call that the other files can answer. Without one, the error raises.
+    """
     files = []
     for path in paths:
         if os.path.isdir(path):
@@ -569,13 +674,30 @@ def load(paths):
             # utf-8-sig: identical to utf-8 without a byte-order mark, and
             # with one, ast.parse no longer fails on U+FEFF and a JS
             # declaration on line 1 no longer hides behind it.
-            with open(path, encoding="utf-8-sig", errors="replace") as fh:
-                source = fh.read()
+            with open(path, "rb") as fh:
+                data = fh.read()
         except OSError as exc:
             raise XreadError("%s: %s" % (path, exc.strerror or exc))
+        bad_utf8 = None  # line of the first undecodable byte
+        try:
+            source = data.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            bad_utf8 = data[:exc.start].count(b"\n") + 1
+            source = data.decode("utf-8-sig", errors="replace")
+        source = _NEWLINE.sub("\n", source)  # as text-mode open() did
         lines = split_lines(source)
         parse = parser_for(path)
-        symbols = parse(source, lines) if parse else None
+        try:
+            symbols = parse(source, lines) if parse else None
+        except XreadError as exc:
+            if bad_utf8 is not None:
+                # The parser saw the U+FFFD that decoding put there, not
+                # anything in the file: name the real cause instead.
+                exc = "python parse error (line %d): not valid UTF-8" % bad_utf8
+            if problems is None:
+                raise XreadError("%s: %s" % (path, exc))
+            problems[path] = str(exc)
+            symbols = []
         files.append((path, lines, symbols))
     return files
 
@@ -604,7 +726,10 @@ def _region(idx, path, start, end, score):
             "score": score}
 
 
-def resolve_symbols(files, names):
+def resolve_symbols(files, names, misses=None):
+    """Regions for every name. With a `misses` list, a name that is not
+    found (or is ambiguous) is reported there instead of raising, so one
+    typo no longer discards the names that did resolve."""
     regions = []
     for name in names:
         exact, loose = [], []
@@ -615,13 +740,18 @@ def resolve_symbols(files, names):
                 elif s["qual"].endswith("." + name) or s["name"] == name:
                     loose.append((idx, path, s))
         matches = exact or loose
+        problem = None
         if not matches:
-            raise XreadError("symbol not found: %s" % name)
-        if not exact and len(loose) > 1:
+            problem = "symbol not found: %s" % name
+        elif not exact and len(loose) > 1:
             cands = "\n".join("  %s  %s:%d" % (s["qual"], path, s["start"])
                               for idx, path, s in loose)
-            raise XreadError(
-                "ambiguous symbol %s; candidates:\n%s" % (name, cands))
+            problem = "ambiguous symbol %s; candidates:\n%s" % (name, cands)
+        if problem:
+            if misses is None:
+                raise XreadError(problem)
+            misses.append(problem)
+            continue
         for idx, path, s in matches:
             regions.append(_region(idx, path, s["start"], s["end"], 1e9))
     return regions
@@ -847,7 +977,7 @@ def _code_outline(path, symbols):
     return out
 
 
-def cmd_headings(files, max_tokens):
+def cmd_headings(files, max_tokens, problems=None):
     entries = []  # (depth, line); depth 0 is top level
     for path, lines, symbols in files:
         parse = parser_for(path)
@@ -855,6 +985,10 @@ def cmd_headings(files, max_tokens):
             raise XreadError(
                 "%s: --headings needs a file xread can parse "
                 "(python, js/ts, rust, markdown, prisma)" % path)
+        if problems and path in problems:
+            # Inline, in this file's place: the other outlines still print.
+            entries.append((0, "%s: %s" % (path, problems[path])))
+            continue
         if not symbols:
             # Empty stdout and exit 0 read as "the tool broke" as easily
             # as "the file has no outline".
@@ -960,18 +1094,37 @@ def main(argv=None):
         sys.stderr.write("xread: no mode given, showing --headings\n")
 
     code = 0
+    # Partial failures — a file that does not parse, a --symbol that is not
+    # found — no longer discard what did resolve. Like sgrep: the results
+    # print, the failures follow on stderr (inline for --headings), exit 2.
+    problems = {}  # path -> parse error
+    notes = []     # stderr lines
     try:
-        files = load(args.paths)
+        files = load(args.paths, problems)
         if args.headings:
-            lines = cmd_headings(files, args.max_tokens)
+            lines = cmd_headings(files, args.max_tokens, problems)
+            if problems:
+                code = 2
         else:
+            # A parse error matters where symbols are the answer; --lines
+            # and --query still serve the file's text, so only say so.
+            needs_symbols = bool(args.symbol) or bool(args.lines and args.scope)
+            notes += ["%s: %s" % kv for kv in problems.items()]
+            if problems and needs_symbols:
+                code = 2
             if args.symbol:
                 unsupported = [p for p, _, s in files if s is None]
                 if unsupported:
                     raise XreadError(
                         "unsupported file type for --symbol: %s"
                         % ", ".join(unsupported))
-                regions = resolve_symbols(files, args.symbol)
+                misses = []
+                regions = resolve_symbols(files, args.symbol, misses)
+                if misses:
+                    if not regions:  # nothing to show: a plain error
+                        raise XreadError("\nxread: ".join(notes + misses))
+                    notes += misses
+                    code = 2
             elif args.lines:
                 regions = resolve_lines(files, args.lines, args.scope)
             else:
@@ -993,6 +1146,9 @@ def main(argv=None):
         pass
     if lines:
         print("\n".join(lines))
+    sys.stdout.flush()  # results first, then what is missing from them
+    for note in notes:
+        print("xread: %s" % note, file=sys.stderr)
     return code
 
 

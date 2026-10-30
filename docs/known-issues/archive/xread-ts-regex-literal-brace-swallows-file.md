@@ -33,3 +33,5 @@ scans correctly today, because the `{` there is inside a string).
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 xread/structo audit.
+
+Resolved: the TS scanner blanks regex literals like strings (operand-position `/`, closes at an unescaped `/` outside `[...]`, else division), xread v0.7.1

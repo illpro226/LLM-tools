@@ -33,3 +33,5 @@ on `SyntaxError` without the path; the exception ends the whole call.
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 xread/structo audit.
+
+Resolved: load() records a per-file parse error (path, line, "not valid UTF-8") and the other files still answer; results print, errors on stderr (inline for --headings), exit 2, xread v0.8.0

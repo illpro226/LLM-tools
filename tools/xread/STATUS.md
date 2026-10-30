@@ -1,6 +1,6 @@
 # xread Status
 
-Implemented (v0.7.0) and passing tests. A call with no mode flag defaults to
+Implemented (v0.8.0) and passing tests. A call with no mode flag defaults to
 `--headings` (v0.4.1) rather than erroring.
 
 - `xread.py` — single-file CLI covering all PRD modes plus the markdown mode
@@ -13,10 +13,11 @@ Implemented (v0.7.0) and passing tests. A call with no mode flag defaults to
   Python via `ast` (exact spans, decorators + attached comments; defs and
   constants under module/class-level `if`/`try`/`with` count), JS/TS via
   a brace-tracking line scanner (heuristic: declarations must open their
-  brace on the same line; module-level `const`/`let`/`var` are
+  brace on the same line; regex literals are blanked like strings, so
+  `/\{/` opens no brace; module-level `const`/`let`/`var` are
   `constant` symbols spanning their initializer, brackets included),
   markdown via a CommonMark fence-aware heading
-  scan (a fence closes only on the same character, at least as long;
+  scan (ATX and setext; front matter and HTML comments skipped) (a fence closes only on the same character, at least as long;
   a closing `#` run is not part of a heading's name), Prisma
   schemas via a flat block scanner (model/enum/type/view/generator/
   datasource, attached `//` comments).
@@ -33,7 +34,10 @@ Implemented (v0.7.0) and passing tests. A call with no mode flag defaults to
 - Empty results say so: a `--query` miss prints `no blocks match ...`
   and exits 1 (like sgrep); `--headings` on a file with no symbols says
   `no symbols`; `--top` below 1 is a usage error.
-- Tests: `tests/test_xread.py` (77 tests) against fixtures in
+- Partial failures keep what resolved (v0.8.0): a file that does not parse
+  or a `--symbol` that is not found is reported on stderr (inline for
+  `--headings`) after the results that did resolve, with exit 2.
+- Tests: `tests/test_xread.py` (82 tests) against fixtures in
   `tests/fixtures/` (sample.py, sample.ts, module_consts.ts, doc.md,
   rank.md, api.md, schema.prisma, sample.rs, generated big.py).
 
