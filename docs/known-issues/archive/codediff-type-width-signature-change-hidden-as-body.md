@@ -1,9 +1,9 @@
 # ISS — codediff hides a signature change when only digits inside identifiers differ (`u32`→`u64`, `int32`→`int64`)
 
-Status: open
+Status: resolved
 Severity: bug
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -57,3 +57,5 @@ would fix it.
 ## What changed
 
 Nothing yet. Filed from the gitbrief/codediff audit (2026-10-29).
+
+Resolved: numbers are masked only as whole tokens (`(?<!\w)…(?!\w)` guard on `_LIT_RE`), so `u32` → `u64` is reported under API changes with the public-API flag; regression test `test_type_width_change_is_a_signature_change`, codediff v0.6.4.

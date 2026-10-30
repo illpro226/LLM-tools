@@ -45,7 +45,7 @@ try:
 except ImportError:  # pragma: no cover - Python < 3.11
     tomllib = None
 
-__version__ = "0.6.3"
+__version__ = "0.6.9"
 
 # ADR-007: the token cap is on by default. A pre-commit summary is read
 # while the context already holds the work that produced the diff, so it
@@ -75,7 +75,11 @@ _MD_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 # Content above the first heading still belongs to somebody.
 _MD_PREAMBLE = "(preamble)"
 
-_LIT_RE = re.compile(r"\d+\.\d+|\d+|'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"")
+# Numbers only as whole tokens: the `32` in `u32` or `Vec2` is part of an
+# identifier, and masking it made `u32` → `u64` compare equal, so a changed
+# signature read as a body edit.
+_LIT_RE = re.compile(r"(?<!\w)(?:\d+\.\d+|\d+)(?!\w)"
+                     r"|'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"")
 _TOKEN_RE = re.compile(
     r"\d+\.\d+|\d+|'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|\w+|\S")
 _COND_RE = re.compile(r"^\s*(?:if|elif|else if|else\b|switch|case|match|"
@@ -219,17 +223,31 @@ def resolve_target(target, staged):
         return "HEAD", None, "working tree vs HEAD"
     if "..." in target:
         a, b = target.split("...", 1)
-        a, b = a or "HEAD", b or "HEAD"
+        a, b = _one_rev(a or "HEAD"), _one_rev(b or "HEAD")
         base = _git("merge-base", a, b).strip()
         return base, b, "%s vs merge-base(%s, %s)" % (b, a, b)
     if ".." in target:
         a, b = target.split("..", 1)
-        a, b = a or "HEAD", b or "HEAD"
+        a, b = _one_rev(a or "HEAD"), _one_rev(b or "HEAD")
         return a, b, "%s vs %s" % (b, a)
-    if not _git("rev-parse", "--verify", "-q", target,
-                ok_codes=(0, 1)).strip():
-        raise CodediffError("unknown revision: %s" % target)
-    return target, None, "working tree vs %s" % target
+    return _one_rev(target), None, "working tree vs %s" % target
+
+
+def _one_rev(spec):
+    """`spec` itself, once git agrees it names exactly one revision.
+
+    `rev-parse --verify` exits 1 on `HEAD^@` or `HEAD^!` but still prints
+    every revision they expand to, so testing stdout alone accepted them,
+    and the label then claimed a diff against one revision that was really
+    `git diff <p1> <p2>`."""
+    try:
+        out = _git("rev-parse", "--verify", "-q", spec).split()
+    except CodediffError:
+        out = []
+    if len(out) != 1:
+        raise CodediffError("unknown revision: %s (expected one revision "
+                            "or A..B)" % spec)
+    return spec
 
 
 def changed_files(before_rev, after_rev):
@@ -271,10 +289,58 @@ def changed_files(before_rev, after_rev):
     return entries
 
 
-def _content(rev, path, root):
+def _blob_spec(rev, path):
+    return ":%s" % path if rev == ":0" else "%s:%s" % (rev, path)
+
+
+def _read_blobs(specs):
+    """{spec: text} for every `rev:path` through one `git cat-file --batch`.
+
+    One `git show` per file side was 3000 process spawns on a 1500-file
+    diff, and on Windows each costs tens of milliseconds: ~3.5 minutes of
+    apparent hang before the first byte of output. A spec cat-file cannot
+    take on one line (a path holding a newline) is left for `_content` to
+    read on its own; a missing one is ''."""
+    specs = [s for s in dict.fromkeys(specs) if "\n" not in s and
+             "\r" not in s]
+    if not specs:
+        return {}
+    argv = ["git", "--no-optional-locks", "cat-file", "--batch"]
+    try:
+        proc = subprocess.run(argv, input="\n".join(specs).encode("utf-8")
+                              + b"\n", capture_output=True, env=_git_env())
+    except FileNotFoundError:
+        raise CodediffError("git binary not found on PATH")
+    if proc.returncode != 0:
+        msg = proc.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise CodediffError("git cat-file: %s" % (msg[0] if msg else
+                                                  "exit %d" % proc.returncode))
+    out, pos, blobs = proc.stdout, 0, {}
+    for spec in specs:
+        eol = out.index(b"\n", pos)
+        header = out[pos:eol].split()
+        pos = eol + 1
+        if len(header) != 3 or header[1] in (b"missing", b"ambiguous"):
+            blobs[spec] = ""
+            continue
+        size = int(header[2])
+        data = out[pos:pos + size]
+        pos += size + 1  # the content is followed by one LF
+        text = data.decode("utf-8", "replace") if header[1] == b"blob" \
+            else ""
+        # what text-mode `git show` gave: universal newlines
+        blobs[spec] = text.replace("\r\n", "\n").replace("\r", "\n")
+    return blobs
+
+
+def _content(rev, path, root, blobs=None):
     """File content at rev; None = working tree, ':0' = index. Empty
     string when the path does not exist on that side. Git paths are
-    root-relative, so worktree reads must resolve against root, not cwd."""
+    root-relative, so worktree reads must resolve against root, not cwd.
+    `blobs` is a `_read_blobs` result to take the content from."""
+    if blobs and rev is not None and _blob_spec(rev, path) in blobs:
+        out = blobs[_blob_spec(rev, path)]
+        return out[1:] if out.startswith("﻿") else out
     if rev is None:
         try:
             with open(os.path.join(root, path.replace("/", os.sep)),
@@ -282,8 +348,7 @@ def _content(rev, path, root):
                 return fh.read()
         except OSError:
             return ""
-    spec = ":%s" % path if rev == ":0" else "%s:%s" % (rev, path)
-    out = _git("show", spec, ok_codes=(0, 128))
+    out = _git("show", _blob_spec(rev, path), ok_codes=(0, 128))
     # A byte-order mark is U+FEFF to ast.parse: both sides failed to parse,
     # every symbol vanished, and a real change summarized as nothing.
     return out[1:] if out.startswith("﻿") else out
@@ -293,6 +358,74 @@ def _content(rev, path, root):
 
 def _local(qualname):
     return qualname.split("::", 1)[1] if "::" in qualname else qualname
+
+
+_BRACE_LANGS = ("javascript", "typescript", "go")
+
+
+def _fix_spans(ef, src, lang):
+    """Widen one-line JS/TS/Go symbol spans to the closing brace.
+
+    repoindex reports `line_end == line_start` for these languages, so a
+    body line sat inside no span: every body edit in a named function read
+    as `module-level code changed`. A span repoindex already widened is
+    left alone."""
+    if lang not in _BRACE_LANGS:
+        return
+    starts = None
+    for sym in ef.symbols:
+        if sym.line_end != sym.line_start:
+            continue
+        if starts is None:
+            starts = [0]
+            for m in _NEWLINE.finditer(src):
+                starts.append(m.end())
+        if sym.line_start - 1 < len(starts):
+            sym.line_end = _brace_end(src, starts[sym.line_start - 1],
+                                      sym.line_start, lang)
+
+
+def _brace_end(src, i, line, lang):
+    """Line of the `}` closing the first top-level `{` of a declaration
+    starting at src[i]; `line` (the start) when the header ends first — a
+    `;`, or the end of a line outside every paren, before any `{`."""
+    n, parens, depth, cur = len(src), 0, 0, line
+    while i < n:
+        ch = src[i]
+        nxt = src[i + 1] if i + 1 < n else ""
+        if ch == "\n":
+            if depth == 0 and parens <= 0:
+                return line
+            cur += 1
+        elif ch == "/" and nxt == "/":
+            end = src.find("\n", i)
+            i = n if end == -1 else end
+            continue
+        elif ch == "/" and nxt == "*":
+            end = src.find("*/", i + 2)
+            j = n if end == -1 else end + 2
+            cur += src.count("\n", i, j)
+            i = j
+            continue
+        elif ch in "'\"`":
+            j = _literal_end(src, i, escapes=not (ch == "`" and lang == "go"))
+            cur += src.count("\n", i, j)
+            i = j
+            continue
+        elif ch in "([":
+            parens += 1
+        elif ch in ")]":
+            parens -= 1
+        elif ch == ";" and depth == 0 and parens <= 0:
+            return line
+        elif ch == "{" and (depth or parens <= 0):
+            depth += 1
+        elif ch == "}" and depth:
+            depth -= 1
+            if depth == 0:
+                return cur
+        i += 1
+    return line
 
 
 def _body_lines(lines, sym):
@@ -599,6 +732,8 @@ def analyze_file(entry, before_src, after_src, extract, lang, out):
     # the mechanical check used to parse both sides and then throw them away.
     ef_b = extract(path, before_src, lang)
     ef_a = extract(path, after_src, lang)
+    _fix_spans(ef_b, before_src, lang)
+    _fix_spans(ef_a, after_src, lang)
     if entry["status"] == "M":
         kind = _mechanical_kind(before_src, after_src, ef_b, ef_a, lang)
         if kind:
@@ -606,6 +741,8 @@ def analyze_file(entry, before_src, after_src, extract, lang, out):
             return
     b_lines = _split_lines(before_src)
     a_lines = _split_lines(after_src)
+    _attach_decorators(ef_b, b_lines, lang)
+    _attach_decorators(ef_a, a_lines, lang)
     before = {_local(s.qualname): s for s in ef_b.symbols}
     after = {_local(s.qualname): s for s in ef_a.symbols}
 
@@ -659,8 +796,18 @@ def analyze_file(entry, before_src, after_src, extract, lang, out):
         add("removed", "- %s%s" % (_display(name, sym), suffix),
             sym.line_start, public=sym.exported)
 
+    def same(n):
+        return (before[n].decorators == after[n].decorators
+                and _norm(_body_lines(b_lines, before[n]))
+                == _norm(_body_lines(a_lines, after[n])))
+
     for name in common:
         sb, sa = before[name], after[name]
+        deco = _decorator_delta(sb.decorators, sa.decorators)
+        if deco:
+            public = sa.exported or sb.exported
+            add("api" if public else "behavior", "~ %s  %s"
+                % (_display(name, sa), deco), sa.deco_start, public=public)
         if _norm(_body_lines(b_lines, sb)) == _norm(_body_lines(a_lines, sa)):
             continue
         if sa.kind == "const":
@@ -692,14 +839,182 @@ def analyze_file(entry, before_src, after_src, extract, lang, out):
                        == _norm(_body_lines(a_lines, sa)[skip_a:]))
         if sig_changed and header_only:
             continue
+        owner, at = name, None
+        if lang == "python" and sa.kind == "class":
+            hit = _nested_changes(name, sb, sa, b_lines, a_lines,
+                                  set(before) | set(after), add)
+            if hit is None:
+                continue
+            owner, at = hit
         details, line = _body_details(b_lines, a_lines, ef_b, ef_a, sb, sa)
-        add("behavior", "~ %s  %s" % (_display(name, sa),
-                                      ", ".join(details) if details
+        line = at or line
+        shown = _display(name, sa) if owner == name else owner + "()"
+        add("behavior", "~ %s  %s" % (shown, ", ".join(details) if details
                                       else "body changed"), line)
+
+    unchanged = [n for n in common if same(n)]
+    for name in _moved(unchanged, lambda n: before[n].line_start,
+                       lambda n: after[n].line_start,
+                       lambda n, p: n.startswith(p + ".")):
+        add("mechanical", "%s moved (no content change)"
+            % _display(name, after[name]), after[name].line_start)
 
     line = _module_level_change(b_lines, a_lines, ef_b, ef_a, lang)
     if line:
         add("behavior", "~ module-level code changed", line)
+
+
+_PY_DEF_RE = re.compile(r"^(\s*)(?:async\s+)?(def|class)\s+(\w+)")
+
+
+def _attach_decorators(ef, lines, lang):
+    """`decorators` (stripped `@...` lines just above the header) and
+    `deco_start` on every symbol. repoindex starts a span at the `def`, so
+    an added `@functools.lru_cache` sat outside every symbol and read as
+    `module-level code changed`, though it changes what `beta` is."""
+    for sym in ef.symbols:
+        deco, i = [], sym.line_start - 2
+        if lang in ("python", "javascript", "typescript"):
+            while i >= 0 and lines[i].strip().startswith("@"):
+                deco.insert(0, lines[i].strip())
+                i -= 1
+        sym.decorators = deco
+        sym.deco_start = i + 2
+
+
+def _decorator_delta(old, new):
+    """'decorator added: @x, decorator removed: @y', or '' when equal."""
+    if old == new:
+        return ""
+    parts = ["decorator added: " + d for d in new if d not in old]
+    parts += ["decorator removed: " + d for d in old if d not in new]
+    return ", ".join(parts) or "decorators reordered"
+
+
+class _At:
+    """A symbol-shaped line anchor for the header helpers."""
+    def __init__(self, line_start):
+        self.line_start = line_start
+
+
+def _py_owners(lines, sym, name):
+    """{line: (owner, is_header)} over a Python symbol's span, plus
+    {owner: (header line, kind)} for every def/class nested in it.
+
+    repoindex extracts one level of methods, so `Outer.Inner.m` does not
+    exist as a symbol and every change inside it fell to `Outer`. Nesting
+    is read from indentation, the way header text already is: a heuristic
+    over source the tool holds, not a second parser (ADR-001)."""
+    owners, headers, stack = {}, {}, []
+    pending = 0  # header lines still to come (multi-line signatures)
+    for n in range(sym.line_start + 1, sym.line_end + 1):
+        text = lines[n - 1]
+        if not text.strip():
+            continue
+        if pending:
+            owners[n] = (stack[-1][1], True)
+            pending -= 1
+            continue
+        indent = len(text) - len(text.lstrip())
+        while stack and indent <= stack[-1][0]:
+            stack.pop()
+        m = _PY_DEF_RE.match(text)
+        if m:
+            qual = (stack[-1][1] if stack else name) + "." + m.group(3)
+            stack.append((indent, qual))
+            headers.setdefault(qual, (n, "method" if m.group(2) == "def"
+                                      else "class"))
+            owners[n] = (qual, True)
+            pending = _sig_line_count(lines, _At(n)) - 1
+        else:
+            owners[n] = (stack[-1][1] if stack else name, False)
+    return owners, headers
+
+
+def _nested_changes(name, sb, sa, b_lines, a_lines, extracted, add):
+    """Report changes to defs nested deeper than repoindex extracts, and
+    return (owner, line) for the rest of the change: a nested qualname and
+    its header line when all of it sits inside one such def, (`name`, None)
+    when it is spread out or touches an extracted child, None when nothing
+    is left to report."""
+    own_b, hdr_b = _py_owners(b_lines, sb, name)
+    own_a, hdr_a = _py_owners(a_lines, sa, name)
+
+    def nested(q):
+        return q != name and q not in extracted
+
+    public = sa.exported or sb.exported
+    reported = set()
+    for q in sorted(set(hdr_b) | set(hdr_a)):
+        if not nested(q):
+            continue
+        leaf_public = public and not any(
+            p.startswith("_") for p in q.split(".")[1:])
+        if q not in hdr_b:
+            add("api" if leaf_public else "behavior", "+ %s() (%s)"
+                % (q, hdr_a[q][1]), hdr_a[q][0], public=leaf_public)
+            reported.add(q)
+            continue
+        if q not in hdr_a:
+            add("removed", "- %s() (%s)" % (q, hdr_b[q][1]), hdr_b[q][0],
+                public=leaf_public)
+            reported.add(q)
+            continue
+        sig_b = _signature(b_lines, _At(hdr_b[q][0]), "python")
+        sig_a = _signature(a_lines, _At(hdr_a[q][0]), "python")
+        if sig_b == sig_a:
+            continue
+        reported.add(q)
+        if _mask_literals(sig_b) != _mask_literals(sig_a):
+            add("api" if leaf_public else "behavior", "~ %s()  %s → %s"
+                % (q, sig_b, sig_a), hdr_a[q][0], public=leaf_public)
+        else:
+            pairs = _literal_pairs(sig_b, sig_a) or [(sig_b, sig_a)]
+            for old, new in pairs[:3]:
+                add("behavior", "~ %s()  default %s → %s" % (q, old, new),
+                    hdr_a[q][0])
+    left = set()
+    nb = [l.strip() for l in b_lines[sb.line_start:sb.line_end]]
+    na = [l.strip() for l in a_lines[sa.line_start:sa.line_end]]
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
+            a=nb, b=na, autojunk=False).get_opcodes():
+        if tag == "equal":
+            continue
+        for own, lo, hi, base in ((own_b, i1, i2, sb), (own_a, j1, j2, sa)):
+            for k in range(lo, hi):
+                hit = own.get(base.line_start + 1 + k)
+                if hit is None:
+                    continue
+                q, is_header = hit
+                if q in reported and (is_header or q not in hdr_b
+                                      or q not in hdr_a):
+                    continue
+                left.add(q if nested(q) else name)
+    if not left:
+        return None
+    if len(left) == 1:
+        q = left.pop()
+        return q, hdr_a[q][0] if q in hdr_a else None
+    return name, None
+
+
+def _moved(names, pos_b, pos_a, inside):
+    """Names whose order relative to the others changed, outermost only.
+
+    The longest run kept in order is the stable part; whatever falls outside
+    it moved. Pairing by name finds identical bodies on both sides, so
+    without this a reorder emitted nothing, while the header still counted
+    the file. A child of a moved parent (`Box.open` under `Box`) moved with
+    it and is not listed again."""
+    old = sorted(names, key=pos_b)
+    new = sorted(names, key=pos_a)
+    kept = set()
+    for blk in difflib.SequenceMatcher(a=old, b=new,
+                                       autojunk=False).get_matching_blocks():
+        kept.update(old[blk.a:blk.a + blk.size])
+    moved = [n for n in new if n not in kept]
+    return [n for n in moved
+            if not any(inside(n, p) for p in moved if p != n)]
 
 
 _COMMENT_START = ("#", "//", "/*", "*")
@@ -715,7 +1030,8 @@ def _module_level_change(b_lines, a_lines, ef_b, ef_a, lang):
     not behavior, and imports are reported with the code that uses them.
     """
     def spans(ef):
-        return [(s.line_start, s.line_end) for s in ef.symbols]
+        return [(getattr(s, "deco_start", s.line_start), s.line_end)
+                for s in ef.symbols]
 
     def outside(lines, lo, hi, sp):
         imp_re = _IMPORT_LINE.get(lang)
@@ -738,6 +1054,25 @@ def _module_level_change(b_lines, a_lines, ef_b, ef_a, lang):
                 or outside(b_lines, i1, i2, sp_b)):
             return max(1, min(j1 + 1, len(a_lines)))
     return None
+
+
+def _never_silent(entry, out, n_before, lang):
+    """One line for a changed file that produced no entry.
+
+    A real diff that summarizes as nothing cannot be told apart from a bug,
+    and reads as "nothing to review". What is left once symbols, moves and
+    module-level code are accounted for is imports, comments and blank lines
+    (markdown: whitespace), so it is named — under Behavior for code, since
+    an import can change what runs."""
+    if sum(len(v) for v in out.values()) > n_before:
+        return
+    rec = {"path": entry["path"], "line": 1, "public": False}
+    if lang is None:
+        out["mechanical"].append(dict(rec, text="whitespace-only"))
+    else:
+        out["behavior"].append(dict(
+            rec, text="~ changed outside every analyzed symbol (imports, "
+                      "comments or blank lines)"))
 
 
 def _is_markdown(path):
@@ -868,6 +1203,16 @@ def analyze_markdown(entry, before_src, after_src, out):
             sec["line"])
     for sec in removed:
         add("- %s (section removed)" % sec["title"], sec["line"])
+    same = [i for i, (old, sec) in enumerate(pairs)
+            if old["body"] == sec["body"] and old["code"] == sec["code"]]
+    b_pos = {id(s): i for i, s in enumerate(before)}
+    a_pos = {id(s): i for i, s in enumerate(after)}
+    for i in _moved(same, lambda i: b_pos[id(pairs[i][0])],
+                    lambda i: a_pos[id(pairs[i][1])],
+                    lambda i, p: pairs[i][1]["group"].startswith(
+                        pairs[p][1]["group"] + "/")):
+        sec = pairs[i][1]
+        add("~ %s (section moved)" % sec["title"], sec["line"])
     for old, sec in pairs:
         body_moved = old["body"] != sec["body"]
         code_moved = old["code"] != sec["code"]
@@ -1255,12 +1600,20 @@ def main(argv=None):
         # Untracked files never appear in numstat, so their lines would be
         # missing from both halves of the share and quietly flatter it.
         sizes = {}
+        specs = []
+        for entry in entries:
+            if entry["status"] != "A":
+                specs.append(_blob_spec(before_rev,
+                                        entry["old"] or entry["path"]))
+            if entry["status"] != "D" and after_rev is not None:
+                specs.append(_blob_spec(after_rev, entry["path"]))
+        blobs = _read_blobs(specs)
         for entry in entries:
             before_path = entry["old"] or entry["path"]
             before_src = ("" if entry["status"] == "A"
-                          else _content(before_rev, before_path, root))
+                          else _content(before_rev, before_path, root, blobs))
             after_src = ("" if entry["status"] == "D"
-                         else _content(after_rev, entry["path"], root))
+                         else _content(after_rev, entry["path"], root, blobs))
             sizes[entry["path"]] = (len(_split_lines(after_src))
                                     or len(_split_lines(before_src)))
             lang = detect_language(entry["path"]) or \
@@ -1268,14 +1621,17 @@ def main(argv=None):
             if "\0" in before_src or "\0" in after_src:
                 unanalyzed.append(entry["path"])
                 continue
+            n_before = sum(len(v) for v in out.values())
             if lang is None:
                 # Markdown gets a structural pass instead of a symbol one.
                 if _is_markdown(entry["path"]):
                     analyze_markdown(entry, before_src, after_src, out)
+                    _never_silent(entry, out, n_before, None)
                 else:
                     unanalyzed.append(entry["path"])
                 continue
             analyze_file(entry, before_src, after_src, extract, lang, out)
+            _never_silent(entry, out, n_before, lang)
         for sec in SECTION_ORDER:
             out[sec].sort(key=lambda e: (e["path"], e["line"], e["text"]))
 

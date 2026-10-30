@@ -740,3 +740,252 @@ def test_markdown_edit_in_repeated_section_still_reported(tmp_path):
     doc = run_json(work)
     assert [e["text"] for e in doc["docs"]] == [
         "~ Added (body +1 line)"]
+
+
+# ------------------------------------------- 2026-10-29 audit wave 2 fixes
+
+def _commit(work, files, msg="change"):
+    for rel, text in files.items():
+        write(work, rel, text)
+    g(work, "add", "-A")
+    g(work, "commit", "-m", msg)
+
+
+AREA_RS = "pub fn area(w: u32, h: u32) -> u32 {\n    w * h\n}\n"
+
+
+def test_type_width_change_is_a_signature_change(tmp_path):
+    """`u32` → `u64` masked the digits as numeric literals, so the edit read
+    as `body changed` with no API entry and no public-API flag."""
+    work = _tiny_repo(tmp_path, {"lib.rs": AREA_RS})
+    _commit(work, {"lib.rs": AREA_RS.replace("u32", "u64")})
+    doc = run_json(work, "--no-update", "HEAD~1..HEAD")
+    assert [e["text"] for e in doc["api"]] == [
+        "~ pub fn area(w: u32, h: u32) -> u32 → "
+        "pub fn area(w: u64, h: u64) -> u64"]
+    assert doc["behavior"] == []
+    assert any("public API" in str(f) for f in doc["risk_flags"]), doc["risk_flags"]
+
+
+@pytest.mark.parametrize("old,new", [
+    ("func F(a int32) int32", "func F(a int64) int64"),
+    ("function f(b: Uint8Array)", "function f(b: Uint16Array)"),
+    ("def f(v: Vec2):", "def f(v: Vec3):"),
+])
+def test_digits_inside_identifiers_are_not_literals(old, new):
+    assert codediff._mask_literals(old) != codediff._mask_literals(new)
+
+
+def test_real_numeric_defaults_still_mask():
+    assert codediff._mask_literals("def f(x=1, y=2.5):") == \
+        codediff._mask_literals("def f(x=3, y=4.0):")
+
+
+@pytest.mark.parametrize("spec", ["HEAD^@", "HEAD^!", "HEAD^@..HEAD"])
+def test_multi_revision_spec_is_rejected(tmp_path, spec):
+    """`rev-parse --verify` exits 1 on `HEAD^@` but still prints every
+    parent, and the non-empty stdout passed as one revision."""
+    work = _tiny_repo(tmp_path, {"a.py": "x = 1\n"})
+    g(work, "checkout", "-q", "-b", "side")
+    _commit(work, {"b.py": "y = 1\n"})
+    g(work, "checkout", "-q", "main")
+    _commit(work, {"c.py": "z = 1\n"})
+    g(work, "merge", "-q", "--no-ff", "-m", "merge", "side")
+    proc = run(work, "--no-update", spec)
+    assert proc.returncode == 2, proc.stdout
+    assert "unknown revision: %s" % spec.split("..")[0] in proc.stderr
+    assert proc.stdout == ""
+
+
+WEB_TS = ('export function greet(name: string): string {\n'
+          '  return "hi " + name;\n'
+          '}\n'
+          'export class Box {\n'
+          '  open(): void {\n'
+          '    console.log("open");\n'
+          '  }\n'
+          '}\n')
+UTIL_GO = ("package util\n\n"
+           "func Add(a int, b int) int {\n"
+           "\treturn a + b\n"
+           "}\n")
+
+
+@pytest.mark.parametrize("rel,src,old,new,want", [
+    ("web.ts", WEB_TS, '"hi "', '"hello "', ['~ greet()  "hi " → "hello "']),
+    ("web.ts", WEB_TS, 'log("open")', 'log("opened")',
+     ['~ Box  "open" → "opened"', '~ Box.open()  "open" → "opened"']),
+    ("util.go", UTIL_GO, "a + b", "a - b", ["~ Add()  body changed"]),
+])
+def test_brace_language_body_edit_names_its_symbol(tmp_path, rel, src, old,
+                                                   new, want):
+    """repoindex gives JS/TS/Go symbols one-line spans, so a body line was
+    inside no symbol and read as `module-level code changed`."""
+    work = _tiny_repo(tmp_path, {rel: src})
+    _commit(work, {rel: src.replace(old, new)})
+    doc = run_json(work, "--no-update", "HEAD~1..HEAD")
+    assert [e["text"] for e in doc["behavior"]] == want
+    assert doc["api"] == []
+
+
+def test_brace_end_skips_braces_in_strings_comments_and_param_types():
+    src = ('function f(o: {a: number}) {\n'
+           '  const s = "}"; // }\n'
+           '  /* } */ return o;\n'
+           '}\n'
+           'export const X = 1;\n')
+    assert codediff._brace_end(src, 0, 1, "typescript") == 4
+    assert codediff._brace_end(src, src.index("export"), 5,
+                               "typescript") == 5
+
+
+
+MOVE_PY = ("def alpha(x):\n    return x + 1\n\n\n"
+           "def beta(y):\n    return y * 2\n")
+MOVE_MD = ("# Tool\n\nIntro.\n\n## Install\n\npip install tool\n\n"
+           "## Usage\n\nRun it.\n")
+
+
+def test_moved_function_is_reported(tmp_path):
+    """Swapping two unchanged functions printed no section at all."""
+    work = _tiny_repo(tmp_path, {"lib.py": MOVE_PY})
+    alpha, beta = MOVE_PY.split("\n\n\n")
+    _commit(work, {"lib.py": beta + "\n\n\n" + alpha + "\n"})
+    doc = run_json(work, "--no-update", "HEAD~1..HEAD")
+    assert [(e["text"], e["line"]) for e in doc["mechanical"]] == [
+        ("beta() moved (no content change)", 1)]
+    assert doc["behavior"] == doc["api"] == []
+
+
+def test_moved_class_reports_the_class_not_its_methods(tmp_path):
+    cls = "class Box:\n    def open(self):\n        return 1\n"
+    work = _tiny_repo(tmp_path, {"lib.py": MOVE_PY + "\n\n" + cls})
+    _commit(work, {"lib.py": cls + "\n\n" + MOVE_PY})
+    doc = run_json(work, "--no-update", "HEAD~1..HEAD")
+    assert [e["text"] for e in doc["mechanical"]] == [
+        "Box moved (no content change)"]
+
+
+def test_moved_markdown_section_is_reported(tmp_path):
+    work = _tiny_repo(tmp_path, {"README.md": MOVE_MD})
+    head, rest = MOVE_MD.split("## Install")
+    install, usage = rest.split("## Usage")
+    _commit(work, {"README.md": head + "## Usage" + usage.rstrip("\n")
+                   + "\n\n## Install" + install.rstrip("\n") + "\n"})
+    doc = run_json(work, "--no-update", "HEAD~1..HEAD")
+    assert [e["text"] for e in doc["docs"]] == ["~ Usage (section moved)"]
+
+
+def test_changed_file_with_no_entry_still_gets_a_line(tmp_path):
+    """A real diff must never summarize as nothing: an added import that
+    nothing uses yet changes no symbol and no module-level statement."""
+    work = _tiny_repo(tmp_path, {"lib.py": MOVE_PY})
+    _commit(work, {"lib.py": "import os\n" + MOVE_PY})
+    doc = run_json(work, "--no-update", "HEAD~1..HEAD")
+    texts = [e["text"] for sec in ("api", "behavior", "docs", "removed",
+                                   "tests", "mechanical") for e in doc[sec]]
+    assert texts == ["~ changed outside every analyzed symbol (imports, "
+                     "comments or blank lines)"]
+
+
+DECO_PY = ('import functools\n'
+           '\n'
+           '\n'
+           'def alpha(x):\n'
+           '    """Doc."""\n'
+           '    return x + 1\n'
+           '\n'
+           '\n'
+           'def beta(y, z=2):\n'
+           '    return y * z\n'
+           '\n'
+           '\n'
+           'class Outer:\n'
+           '    class Inner:\n'
+           '        def m(self, a):\n'
+           '            return a\n'
+           '\n'
+           '    def run(self):\n'
+           '        return 2\n')
+
+
+def _deco_change(tmp_path, old, new):
+    work = _tiny_repo(tmp_path, {"lib.py": DECO_PY})
+    _commit(work, {"lib.py": DECO_PY.replace(old, new)})
+    return run_json(work, "--no-update", "HEAD~1..HEAD")
+
+
+def test_added_decorator_is_attributed_to_its_function(tmp_path):
+    """The decorator line sat above the `def`, outside every span, and read
+    as `module-level code changed`."""
+    doc = _deco_change(tmp_path, "def beta(",
+                       "@functools.lru_cache\ndef beta(")
+    assert [(e["text"], e["line"]) for e in doc["api"]] == [
+        ("~ beta()  decorator added: @functools.lru_cache", 9)]
+    assert doc["behavior"] == []
+
+
+def test_nested_class_method_signature_is_an_api_change(tmp_path):
+    """`Outer.Inner.m` is not extracted, so its signature change read as
+    `~ Outer  body changed`, the same line as a body-only edit."""
+    doc = _deco_change(tmp_path, "def m(self, a):", "def m(self, a, b=0):")
+    assert [e["text"] for e in doc["api"]] == [
+        "~ Outer.Inner.m()  def m(self, a): → def m(self, a, b=0):"]
+    assert doc["behavior"] == []
+    assert any("public API" in str(f) for f in doc["risk_flags"])
+
+
+def test_nested_class_method_body_edit_names_the_method(tmp_path):
+    doc = _deco_change(tmp_path, "            return a\n",
+                       "            return a * 2\n")
+    assert [(e["text"], e["line"]) for e in doc["behavior"]] == [
+        ("~ Outer.Inner.m()  body changed", 15)]
+    assert doc["api"] == []
+
+
+def test_nested_method_added_is_listed(tmp_path):
+    doc = _deco_change(tmp_path, "            return a\n",
+                       "            return a\n\n"
+                       "        def n(self):\n            return 0\n")
+    assert [e["text"] for e in doc["api"]] == [
+        "+ Outer.Inner.n() (method)"]
+    assert doc["behavior"] == []
+
+
+def test_blob_reads_are_batched_not_one_spawn_per_file(tmp_path,
+                                                       monkeypatch, capsys):
+    """One `git show` per file side was 3000 spawns on a 1500-file diff
+    (~3.5 minutes on Windows). The git process count must not grow with
+    the number of files."""
+    files = {"p%02d/m.py" % i: "def f(x):\n    return x + %d\n" % i
+             for i in range(40)}
+    files["sp ace ü.py"] = "def g():\r\n    return 1\r\n"
+    work = _tiny_repo(tmp_path, files)
+    _commit(work, {rel: text.replace("return", "return -")
+                   for rel, text in files.items()})
+    calls = []
+    real = subprocess.run
+
+    def spy(argv, *a, **kw):
+        calls.append(argv)
+        return real(argv, *a, **kw)
+
+    monkeypatch.setattr(codediff.subprocess, "run", spy)
+    monkeypatch.chdir(work)
+    assert codediff.main(["--no-update", "--json", "HEAD~1..HEAD"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    git_calls = [c for c in calls if c and c[0] == "git"]
+    assert not any("show" in c for c in git_calls)
+    assert len(git_calls) <= 8, git_calls
+    texts = {e["path"]: e["text"] for e in doc["behavior"]}
+    assert len(texts) == 41
+    assert texts["sp ace ü.py"] == "~ g()  body changed"
+
+
+def test_read_blobs_marks_missing_specs_empty(tmp_path, monkeypatch):
+    work = _tiny_repo(tmp_path, {"a.py": "x = 1\n"})
+    monkeypatch.chdir(work)
+    blobs = codediff._read_blobs(["HEAD:a.py", "HEAD:nope.py", ":a.py",
+                                  "HEAD:a.py"])
+    assert blobs == {"HEAD:a.py": "x = 1\n", "HEAD:nope.py": "",
+                     ":a.py": "x = 1\n"}

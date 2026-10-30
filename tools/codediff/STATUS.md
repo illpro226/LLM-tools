@@ -1,10 +1,10 @@
 # codediff Status
 
-Implemented (v0.6.3, 2026-10-21). Single-file CLI (`codediff.py`) with 74
+Implemented (v0.6.9, 2026-10-29). Single-file CLI (`codediff.py`) with 96
 tests in `tests/` against scripted temp repos; requires `git` and the
-sibling `repoindex` package (`repoindex.extract`). Python, JS/TS and Rust (symbols only)
-covered by fixtures; Go tracks repoindex's extractor but has no fixture
-yet (see ROADMAP.md).
+sibling `repoindex` package (`repoindex.extract`). Python, JS/TS, Go and Rust (symbols only)
+covered by fixtures; JS/TS/Go one-line spans from repoindex are widened
+to the closing brace.
 
 - `--max-tokens` defaults to 3000 rather than unbounded (ADR-007,
   docs/decisions/0005). `--json` is always full — a truncated payload is
@@ -17,6 +17,10 @@ yet (see ROADMAP.md).
 - "formatting/comment-only" for JS/TS/Go comes from a literal-aware
   scanner: a `//` inside a string, template or regex is text. A change
   outside every extracted symbol reports `~ module-level code changed`.
+- Blob contents for both sides come from one `git cat-file --batch`, so
+  the git process count does not grow with the file count (1500 files:
+  ~10 s, was ~230 s). Moved symbols and sections are reported, and a
+  changed file never summarizes as nothing.
 - Sources split on newlines only, so a form feed or U+2028 cannot
   shift ast's line numbers off the lines they index.
 - Paths come from `-z` git output, so spaces, quotes and tabs survive, and

@@ -1,9 +1,9 @@
 # ISS — codediff prints nothing for a moved function or a moved markdown section
 
-Status: open
+Status: resolved
 Severity: bug (markdown: also doc drift)
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -48,3 +48,5 @@ produced no entries.
 ## What changed
 
 Nothing yet. Filed from the gitbrief/codediff audit (2026-10-29).
+
+Resolved: symbols and markdown sections outside the longest in-order run report as `moved (no content change)` / `(section moved)`, and any changed file with no entry gets a fallback line; regression tests `test_moved_function_is_reported`, `test_moved_markdown_section_is_reported`, `test_changed_file_with_no_entry_still_gets_a_line`, codediff v0.6.7.

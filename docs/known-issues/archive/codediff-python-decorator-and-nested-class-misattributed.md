@@ -1,9 +1,9 @@
 # ISS — codediff misattributes Python decorators and nested-class methods
 
-Status: open
+Status: resolved
 Severity: bug
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -74,3 +74,5 @@ lib.py::Outer.run  line_start=18 line_end=19
 ## What changed
 
 Nothing yet. Filed from the gitbrief/codediff audit (2026-10-29).
+
+Resolved: decorator lines above a header now belong to the symbol (`decorator added/removed` entry, API for public symbols), and defs nested below repoindex's one method level are read from indentation inside the changed class, so `Outer.Inner.m` signature/body/add/remove changes are named; regression tests `test_added_decorator_is_attributed_to_its_function`, `test_nested_class_method_signature_is_an_api_change`, `test_nested_class_method_body_edit_names_the_method`, codediff v0.6.8. Root cause (one level of methods) remains in repoindex.

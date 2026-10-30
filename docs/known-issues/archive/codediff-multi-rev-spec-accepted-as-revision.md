@@ -1,9 +1,9 @@
 # ISS — codediff accepts multi-revision specs like `HEAD^@` and produces a wrong diff
 
-Status: open
+Status: resolved
 Severity: bug
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -43,3 +43,5 @@ the check passes. Same root cause as
 ## What changed
 
 Nothing yet. Filed from the gitbrief/codediff audit (2026-10-29).
+
+Resolved: each side of a target must resolve to exactly one revision (`rev-parse --verify` exit 0 and one line), else exit 2 with `unknown revision: … (expected one revision or A..B)`; regression test `test_multi_revision_spec_is_rejected`, codediff v0.6.5.

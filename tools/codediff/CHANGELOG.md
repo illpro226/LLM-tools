@@ -1,5 +1,56 @@
 # codediff Changelog
 
+- 2026-10-29: v0.6.9 - **Blob reads are batched.** Contents were read with one
+  `git show` per file side: 3000 process spawns on a 1500-file range, ~232 s
+  on Windows with nothing printed, and a budget did not help. All blobs now
+  come from one `git cat-file --batch`; the same range takes ~10.4 s
+  (`gitbrief pr`: ~6.1 s) with byte-identical output. 2 new tests (96 total)
+  (known-issue codediff-one-git-show-per-file-side-is-slow).
+- 2026-10-29: v0.6.8 - **Decorators and nested-class methods are attributed.**
+  repoindex starts a span at the `def`, so an added `@functools.lru_cache`
+  sat outside every symbol and read as `module-level code changed`; it now
+  reports as `~ beta()  decorator added: @functools.lru_cache` (API changes
+  for a public symbol, Behavior otherwise). repoindex extracts one level of
+  methods, so a signature change to `Outer.Inner.m` read as `~ Outer  body
+  changed`, identical to a body edit. Defs nested deeper are now read from
+  indentation inside the changed class (a heuristic over the source, like
+  header text — not a second parser, ADR-001): their signature changes,
+  additions and removals are reported by qualified name, and a body edit
+  wholly inside one names it (`~ Outer.Inner.m()  body changed`). 4 new
+  tests (94 total) (known-issue
+  codediff-python-decorator-and-nested-class-misattributed).
+- 2026-10-29: v0.6.7 - **A move is reported, and a changed file never
+  summarizes as nothing.** Swapping two unchanged functions, or two unchanged
+  markdown sections, printed no section at all: pairing by name found
+  identical bodies on both sides. Symbols and sections whose order changed
+  relative to the rest (outside the longest in-order run) now report as
+  `beta() moved (no content change)` under Mechanical and `~ Usage (section
+  moved)` under Doc changes; a moved class is one line, not one per method.
+  Any changed file that still produces no entry gets one: `~ changed outside
+  every analyzed symbol (imports, comments or blank lines)` under Behavior
+  for code (an added import can change what runs), `whitespace-only` under
+  Mechanical for markdown. 4 new tests (90 total) (known-issue
+  codediff-moves-report-nothing).
+- 2026-10-29: v0.6.6 - **JS/TS/Go body edits name their symbol.** repoindex
+  reports `line_end == line_start` for these languages, so a body line sat
+  inside no symbol span and every function-body edit read as `module-level
+  code changed`. A one-line span is now widened to the declaration's closing
+  brace (a scanner that skips strings, comments and braces inside parameter
+  types); a span repoindex already widened is left alone. 4 new tests (86
+  total) (known-issue codediff-js-ts-go-body-changes-read-as-module-level).
+- 2026-10-29: v0.6.5 - **A multi-revision spec is rejected.** `HEAD^@` and
+  `HEAD^!` made `rev-parse --verify` exit 1 while still printing every
+  revision they expand to; only stdout was checked, so the run was labelled
+  "working tree vs HEAD^@" while showing `git diff <p1> <p2>`, and exited 0.
+  Each side of a target must now name exactly one revision, else exit 2 with
+  `unknown revision: … (expected one revision or A..B)`. 3 new tests (82
+  total) (known-issue codediff-multi-rev-spec-accepted-as-revision).
+- 2026-10-29: v0.6.4 - **A type-width change is a signature change.** The
+  literal mask matched digits inside identifiers, so `u32` → `u64`, `int32` →
+  `int64` or `Vec2` → `Vec3` compared equal and a changed `pub fn` signature
+  read as `body changed`, with no API entry and no public-API flag. Numbers
+  are now masked only as whole tokens. 5 new tests (79 total) (known-issue
+  codediff-type-width-signature-change-hidden-as-body).
 - 2026-10-21: v0.6.3 - **A repeated markdown heading no longer shifts every
   pairing.** Sections were keyed by level, title and occurrence number, so a
   new `## [1.3.0]` entry made each later `### Added` pair with the previous

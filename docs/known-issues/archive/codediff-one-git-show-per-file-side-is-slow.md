@@ -1,9 +1,9 @@
 # ISS — codediff spawns one `git show` per file side: a 1500-file diff takes ~3.5 minutes
 
-Status: open
+Status: resolved
 Severity: bug (performance; looks like a hang)
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -45,3 +45,5 @@ There may be further per-file cost in repoindex extraction.
 ## What changed
 
 Nothing yet. Filed from the gitbrief/codediff audit (2026-10-29).
+
+Resolved: all before/after blobs are read through one `git cat-file --batch` (paths holding a newline fall back to `git show`); the 1500-file repro went from 231.9 s to 10.4 s (`--max-tokens 50`: 10.5 s; `gitbrief pr` 6.1 s) with byte-identical output; regression test `test_blob_reads_are_batched_not_one_spawn_per_file`, codediff v0.6.9.
