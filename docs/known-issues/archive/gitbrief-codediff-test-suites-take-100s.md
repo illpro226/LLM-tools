@@ -1,9 +1,9 @@
 # ISS — gitbrief and codediff test suites take ~95 s and ~115 s
 
-Status: open
+Status: resolved
 Severity: papercut (test smell)
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -50,3 +50,5 @@ code reading.
 ## What changed
 
 Nothing yet. Filed from the gitbrief/codediff audit (2026-10-29).
+
+Resolved: measured back to back on identical test sets (Windows 11, machine shared with other sessions). gitbrief: the two scripted repos are built once per session and copied per test, 131.7 s → 55.8 s (67 tests). codediff: fixture repos likewise, and `run()` calls `codediff.main` in-process (a fresh interpreter plus the repoindex import was ~0.25 s per call; `run_cli` keeps two tests on the real entry point), 91.9 s → 69.1 s (106 tests). What remains is the product's own git spawns (~70 ms each on Windows, ~8 per codediff run) and per-test `_mini_repo` init/add/commit; neither is cheap to remove without sharing state between tests that mutate their repos. Cause 2 (the 301-file test) was already fixed by blob batching in codediff v0.6.9 (now ~3.7 s). gitbrief v0.5.0, codediff v0.7.0.

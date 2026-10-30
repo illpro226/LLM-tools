@@ -1,7 +1,8 @@
 # codediff Status
 
 Implemented (v0.7.0, 2026-10-29). Single-file CLI (`codediff.py`) with 106
-tests in `tests/` against scripted temp repos; requires `git` and the
+tests in `tests/` against scripted temp repos (built once per session
+and copied; codediff runs in-process except two entry-point tests); requires `git` and the
 sibling `repoindex` package (`repoindex.extract`). Python, JS/TS, Go and Rust (symbols only)
 covered by fixtures; JS/TS/Go one-line spans from repoindex are widened
 to the closing brace.

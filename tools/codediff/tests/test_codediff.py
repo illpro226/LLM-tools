@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import re
@@ -19,6 +21,25 @@ HAS_TOMLLIB = codediff.tomllib is not None
 
 
 def run(repo, *args, cwd=None):
+    """codediff.main in-process, returned like a finished subprocess.
+
+    A fresh interpreter per call cost ~0.25 s (startup plus the repoindex
+    import) on each of ~150 calls; the git spawns inside codediff, which
+    are the product's own cost, are unchanged. `run_cli` keeps the real
+    entry point covered."""
+    out, err = io.StringIO(), io.StringIO()
+    old = os.getcwd()
+    os.chdir(str(cwd or repo))
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = codediff.main(list(args))
+    finally:
+        os.chdir(old)
+    return subprocess.CompletedProcess(args, code, out.getvalue(),
+                                       err.getvalue())
+
+
+def run_cli(repo, *args, cwd=None):
     env = dict(os.environ, PYTHONIOENCODING="utf-8",
                GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
                GIT_CONFIG_NOSYSTEM="1")
@@ -40,7 +61,7 @@ def est_tokens(text):
 # ------------------------------------------------------------- inputs ---
 
 def test_worktree_default(repo):
-    proc = run(repo)
+    proc = run_cli(repo)      # the real entry point, in a fresh interpreter
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.startswith("codediff: working tree vs HEAD")
 
@@ -317,7 +338,7 @@ def test_max_tokens_never_drops_risk(repo):
 
 
 def test_determinism(repo):
-    assert run(repo).stdout == run(repo).stdout
+    assert run_cli(repo).stdout == run_cli(repo).stdout == run(repo).stdout
 
 
 def test_version():

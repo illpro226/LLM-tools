@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 import sys
 
@@ -113,20 +114,34 @@ def apply_changes(work):
     write(work, "src/widget.js", WIDGET_V2)    # js signature change
 
 
-@pytest.fixture()
-def repo(tmp_path):
-    """Base commit plus the scripted working-tree edits."""
-    work = base_repo(tmp_path)
+@pytest.fixture(scope="session")
+def _repo_template(tmp_path_factory):
+    work = base_repo(tmp_path_factory.mktemp("repo_template"))
     apply_changes(work)
     return work
 
 
-@pytest.fixture()
-def indexed_repo(tmp_path):
-    """Same repo with a .repoindex index built at the base commit."""
-    work = base_repo(tmp_path)
+@pytest.fixture(scope="session")
+def _indexed_template(tmp_path_factory):
+    work = base_repo(tmp_path_factory.mktemp("indexed_template"))
     proc = subprocess.run([sys.executable, REPOINDEX, "--root", str(work),
                            "build"], capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
     apply_changes(work)
     return work
+
+
+# Built once per session and copied per test: a copy is milliseconds, the
+# build was git init/add/commit (plus a repoindex build) for every test.
+@pytest.fixture()
+def repo(tmp_path, _repo_template):
+    """Base commit plus the scripted working-tree edits."""
+    shutil.copytree(str(_repo_template), str(tmp_path / "work"))
+    return tmp_path / "work"
+
+
+@pytest.fixture()
+def indexed_repo(tmp_path, _indexed_template):
+    """Same repo with a .repoindex index built at the base commit."""
+    shutil.copytree(str(_indexed_template), str(tmp_path / "work"))
+    return tmp_path / "work"

@@ -14,7 +14,10 @@
   `CODEDIFF_NO_CEILING=0` (or `false`/`no`/`off`) no longer lifts the
   ceiling, and a discovery failure caused by the `$HOME` ceiling names
   `CODEDIFF_NO_CEILING=1` (gitbrief-codediff-ceiling-refusal-reads-as-not-a-repo).
-  10 new tests (106 total).
+  10 new tests (106 total). Tests run codediff in-process (`run_cli`
+  keeps two on the real entry point) and copy session-built fixture repos:
+  suite 91.9 s → 69.1 s on the same 106 tests
+  (gitbrief-codediff-test-suites-take-100s).
 - 2026-10-29: v0.6.9 - **Blob reads are batched.** Contents were read with one
   `git show` per file side: 3000 process spawns on a 1500-file range, ~232 s
   on Windows with nothing printed, and a budget did not help. All blobs now
