@@ -1,9 +1,9 @@
 # ISS — gitbrief/codediff: a ceiling refusal reads as "not a git repository", and `=0` turns the ceiling off
 
-Status: open
+Status: resolved
 Severity: papercut (both tools)
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -50,3 +50,5 @@ git's stderr, with no knowledge that the tool set the ceiling.
 ## What changed
 
 Nothing yet. Filed from the gitbrief/codediff audit (2026-10-29).
+
+Resolved: `0`/`false`/`no`/`off`/empty no longer lift the ceiling, and when the `$HOME` ceiling hides a repo at `$HOME` the error appends `(git discovery stops at $HOME; set …_NO_CEILING=1 if the repo at … is the one you mean)`, gitbrief v0.5.0 and codediff v0.7.0.

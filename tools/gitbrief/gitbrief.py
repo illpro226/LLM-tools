@@ -27,7 +27,7 @@ import re
 import subprocess
 import sys
 
-__version__ = "0.4.4"
+__version__ = "0.5.0"
 
 # ADR-006: the token cap is on by default. `hunks` on a large working diff
 # is exactly the call that floods a context window, and it is never the
@@ -79,12 +79,33 @@ def _git_env():
     that repo is the one you mean.
     """
     env = dict(os.environ)
-    if env.get("GITBRIEF_NO_CEILING") or "GIT_CEILING_DIRECTORIES" in env:
+    if _env_on("GITBRIEF_NO_CEILING") or "GIT_CEILING_DIRECTORIES" in env:
         return env
     home = os.path.expanduser("~")
     if home and os.path.isdir(home):
         env["GIT_CEILING_DIRECTORIES"] = home
     return env
+
+
+def _env_on(name):
+    """A switch variable is on unless unset, empty, 0, false, no or off:
+    `=0` used to lift the ceiling too, the opposite of how it reads."""
+    return os.environ.get(name, "").strip().lower() not in (
+        "", "0", "false", "no", "off")
+
+
+def _ceiling_hint():
+    """Why discovery failed, when it was this tool's ceiling that stopped
+    it: git's "not a git repository" is false for a repo at $HOME, which
+    git itself sees, and nothing else pointed at the escape hatch."""
+    env = _git_env()
+    home = os.path.expanduser("~")
+    if (env.get("GIT_CEILING_DIRECTORIES") == home
+            and "GIT_CEILING_DIRECTORIES" not in os.environ
+            and os.path.exists(os.path.join(home, ".git"))):
+        return (" (git discovery stops at $HOME; set GITBRIEF_NO_CEILING=1 "
+                "if the repo at %s is the one you mean)" % home)
+    return ""
 
 
 # Config that would reshape what this tool parses, pinned for every call:
@@ -100,21 +121,27 @@ _PINNED_CONFIG = ("-c", "color.ui=false", "-c", "core.quotepath=false",
 _PATCH_FLAGS = ("--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/")
 
 
-def _git(*args, ok_codes=(0,)):
-    """Run one read-only git command; every call is a reproducible argv."""
+def _git(*args, ok_codes=(0,), keep_cr=False):
+    """Run one read-only git command; every call is a reproducible argv.
+
+    `keep_cr` decodes without universal-newline translation, so a CR in
+    diff content survives: text mode turned CRLF into LF before parsing,
+    and a line-ending-only change showed as identical - and + lines."""
     argv = ["git", "--no-optional-locks", "--no-pager", *_PINNED_CONFIG,
             *args]
     try:
-        proc = subprocess.run(argv, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace",
-                              env=_git_env())
+        proc = subprocess.run(argv, capture_output=True, env=_git_env())
     except FileNotFoundError:
         raise GitbriefError("git binary not found on PATH")
+    out = proc.stdout.decode("utf-8", "replace")
+    if not keep_cr:
+        out = out.replace("\r\n", "\n").replace("\r", "\n")
     if proc.returncode not in ok_codes:
-        msg = (proc.stderr or proc.stdout).strip().splitlines()
+        err = proc.stderr.decode("utf-8", "replace")
+        msg = (err or out).strip().splitlines()
         raise GitbriefError("git %s: %s" % (args[0], msg[0] if msg else
                                             "exit %d" % proc.returncode))
-    return proc.stdout
+    return out
 
 
 def fit(levels, budget):
@@ -335,7 +362,7 @@ def parse_diff(text):
     files = []
     cur = None
     hunk = None
-    for line in _split_lines(text):
+    for line in _lf_lines(text):
         if line.startswith("diff --git "):
             cur = {"path": _header_path(line), "hunks": [], "notes": []}
             hunk = None
@@ -368,7 +395,50 @@ def parse_diff(text):
             cur["hunks"].append(hunk)
         elif hunk is not None and line[:1] in ("+", "-", " ", "\\"):
             hunk["lines"].append(line)
-    return [f for f in files if f["path"]]
+    files = [f for f in files if f["path"]]
+    for f in files:
+        body = [l for h in f["hunks"] for l in h["lines"]]
+        marked, note = _mark_cr(body)
+        it = iter(marked)
+        for h in f["hunks"]:
+            h["lines"] = [next(it) for _ in h["lines"]]
+        if note:
+            f["notes"].append(note)
+    return files
+
+
+def _lf_lines(text):
+    """Diff lines split on LF only: a CR is content, not a line break."""
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def _mark_cr(body):
+    """(lines, note) for one file's hunk lines. Each trailing CR is
+    stripped, but shown as ␍ on changed lines when those disagree on line
+    endings, and a change that is nothing but line endings gets a note.
+    Dropped silently, LF → CRLF read as a rewrite with no visible change;
+    marked always, every line of a CRLF file would carry the noise."""
+    changed = [l for l in body if l[:1] in "+-"]
+    mixed = (any(l.endswith("\r") for l in changed)
+             and not all(l.endswith("\r") for l in changed))
+    out = [l[:-1] + ("␍" if mixed and l[:1] in "+-" else "")
+           if l.endswith("\r") else l for l in body]
+    if not mixed:
+        return out, None
+    minus = [l[1:] for l in changed if l[:1] == "-"]
+    plus = [l[1:] for l in changed if l[:1] == "+"]
+    if not minus or sorted(l.rstrip("\r") for l in minus) != sorted(
+            l.rstrip("\r") for l in plus):
+        return out, None
+    cr_before = all(l.endswith("\r") for l in minus)
+    cr_after = all(l.endswith("\r") for l in plus)
+    if cr_before == cr_after:
+        return out, "line endings only"
+    return out, "line endings only: %s" % ("CRLF → LF" if cr_before
+                                           else "LF → CRLF")
 
 
 def _hunk_counts(f):
@@ -397,11 +467,27 @@ def view_hunks(paths, budget):
     args = ["diff", "HEAD", "-U1", "--no-renames", *_PATCH_FLAGS]
     if paths:
         args += ["--", *paths]
-    files = parse_diff(_git(*args))
+    files = parse_diff(_git(*args, keep_cr=True))
     if not files:
+        if paths:
+            _check_paths(paths)
         return ["no changes" + (" in %s" % ", ".join(paths)
                                 if paths else "")]
     return _files_view(files, [], budget)
+
+
+def _check_paths(paths):
+    """Raise for a path that names nothing: an empty diff for a typo read
+    as "that file is clean". An untracked file gets its own message."""
+    untracked = {e["path"] for e in gather_status()["untracked"]}
+    for path in paths:
+        if _root_relative(path) in untracked:
+            raise GitbriefError("%s is untracked; gitbrief hunks diffs "
+                                "tracked files (read it with xread)" % path)
+        if not (os.path.exists(path)
+                or _git("ls-files", "--", path).strip()):
+            raise GitbriefError("%s: no such file in the repo or working "
+                                "tree" % path)
 
 
 def _files_view(files, head, budget):
@@ -493,7 +579,8 @@ def view_show(path, budget):
     """
     if not _head_exists():
         raise GitbriefError("no commits yet; nothing to diff against")
-    out = _git("diff", "HEAD", "--no-renames", *_PATCH_FLAGS, "--", path)
+    out = _git("diff", "HEAD", "--no-renames", *_PATCH_FLAGS, "--", path,
+               keep_cr=True)
     if not out:
         st = gather_status()
         if any(e["path"] == _root_relative(path) for e in st["untracked"]):
@@ -506,7 +593,13 @@ def view_show(path, budget):
             return view_commit(rev, budget)
         raise GitbriefError("%s: no such file in the repo or working tree, "
                             "and not a commit" % path)
-    full = _split_lines(out)
+    full = _lf_lines(out)
+    start = next((i for i, l in enumerate(full) if l.startswith("@@")),
+                 len(full))
+    body, note = _mark_cr(full[start:])
+    full = full[:start] + body
+    if note:
+        full.insert(0, "(%s)" % note)
     if not budget or _est(full) <= budget:
         return full
     return view_hunks([path], budget)  # too big: degrade to hunks view
@@ -521,10 +614,10 @@ def view_commit(rev, budget):
     parents = _git("rev-list", "--parents", "-n", "1", rev).split()[1:]
     if parents:
         diff = _git("diff", parents[0], rev, "-U1", "--no-renames",
-                    *_PATCH_FLAGS)
+                    *_PATCH_FLAGS, keep_cr=True)
     else:
         diff = _git("show", "--format=", "-U1", "--no-renames",
-                    *_PATCH_FLAGS, rev)
+                    *_PATCH_FLAGS, rev, keep_cr=True)
     if len(parents) > 1:
         head.append("(merge: diffed against its first parent)")
     files = parse_diff(diff)
@@ -547,9 +640,23 @@ def view_log(n, grep, author, budget):
                          % (len(commits) - k, budget))
         return lines
 
-    levels = [lambda k=k: render(k)
-              for k in (len(commits), max(len(commits) // 2, 1), 1)]
-    return fit(levels, budget)
+    # The largest prefix that fits. Whole, half, then one commit dropped a
+    # 302-commit log to a single line with ~1.5% of the budget used.
+    return fit([lambda: render(len(commits)),
+                lambda: render(_largest(len(commits) - 1, render, budget))],
+               budget)
+
+
+def _largest(hi, render, budget):
+    """The largest k in 1..hi whose render(k) fits `budget`, else 1."""
+    lo, best = 1, 1
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if _est(render(mid)) <= budget:
+            best, lo = mid, mid + 1
+        else:
+            hi = mid - 1
+    return best
 
 
 # ---------------------------------------------------------------------- pr
@@ -872,8 +979,22 @@ def view_pr(base, budget):
     return fit([lambda: render(n, True, True),
                 lambda: render(n, True, False),
                 lambda: render(n, False, False),
-                lambda: render(min(3, n), False, False),
+                lambda: render(_largest_pr(n, render, budget), False,
+                               False),
                 lambda: render(0, False, False)], budget)
+
+
+def _largest_pr(n, render, budget):
+    """The most commit lines the per-file-less pr view can keep: a fixed
+    3 used 350 bytes of an 8000-byte budget."""
+    lo, hi, best = 1, n - 1, min(1, n)
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if _est(render(mid, False, False)) <= budget:
+            best, lo = mid, mid + 1
+        else:
+            hi = mid - 1
+    return best
 
 
 # --------------------------------------------------------------------- CLI
@@ -922,7 +1043,10 @@ def main(argv=None):
 
     budget = max(0, args.max_tokens)
     try:
-        _git("rev-parse", "--git-dir")  # inside a repo?
+        try:
+            _git("rev-parse", "--git-dir")  # inside a repo?
+        except GitbriefError as exc:
+            raise GitbriefError(str(exc) + _ceiling_hint())
         if args.cmd == "hunks":
             lines = view_hunks(args.paths, budget)
         elif args.cmd == "show":

@@ -681,3 +681,110 @@ def test_pr_range_base_is_named_as_a_range(pr_repo, monkeypatch, capsys):
     code, out, err = run(["pr", "main..HEAD"], capsys)
     assert code == 2
     assert "is a range; pr takes one base revision" in err
+
+
+# ------------------------------------------------------ wave-3 papercuts
+
+def _crlf_repo(tmp_path):
+    from conftest import commit_file
+    work = _plain_repo(tmp_path)
+    g(work, "config", "core.autocrlf", "false")
+    commit_file(work, "u.txt", "héllo\nwörld\n", "lf")
+    with open(os.path.join(str(work), "u.txt"), "w", encoding="utf-8",
+              newline="") as fh:
+        fh.write("héllo\r\nwörld\r\n")
+    return work
+
+
+def test_hunks_line_ending_only_change_is_visible(tmp_path, monkeypatch,
+                                                  capsys):
+    """Text mode dropped every CR, so LF → CRLF showed as - and + lines
+    that were identical."""
+    monkeypatch.chdir(_crlf_repo(tmp_path))
+    out = ok(["hunks"], capsys)
+    assert out.splitlines() == [
+        "u.txt (line endings only: LF → CRLF, 1 hunk, +2 -2)",
+        "  @@ -1,2 +1,2 @@",
+        "  -héllo", "  -wörld", "  +héllo␍", "  +wörld␍"]
+    show = ok(["show", "u.txt"], capsys).splitlines()
+    assert show[0] == "(line endings only: LF → CRLF)"
+    assert show[-2:] == ["+héllo␍", "+wörld␍"]
+
+
+def test_hunks_crlf_file_edit_carries_no_cr_marks(tmp_path, monkeypatch,
+                                                  capsys):
+    """Both sides CRLF: the endings agree, so nothing is marked."""
+    from conftest import commit_file
+    work = _plain_repo(tmp_path)
+    g(work, "config", "core.autocrlf", "false")
+    path = os.path.join(str(work), "c.txt")
+    for text, msg in (("a\r\nb\r\n", "crlf"), ("a\r\nB\r\n", None)):
+        with open(path, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+        if msg:
+            g(work, "add", "c.txt")
+            g(work, "commit", "-m", msg)
+    monkeypatch.chdir(work)
+    out = ok(["hunks"], capsys)
+    assert "␍" not in out and "\r" not in out
+    assert "  -b" in out and "  +B" in out
+
+
+def test_hunks_nonexistent_path_is_an_error(tmp_path, monkeypatch, capsys):
+    """"no changes in nope.txt" read as "that file is clean"."""
+    work = _plain_repo(tmp_path)
+    monkeypatch.chdir(work)
+    code, out, err = run(["hunks", "nope.txt"], capsys)
+    assert code == 2 and out == ""
+    assert "nope.txt: no such file in the repo or working tree" in err
+    with open("new.txt", "w") as fh:
+        fh.write("n\n")
+    code, out, err = run(["hunks", "new.txt"], capsys)
+    assert code == 2 and "new.txt is untracked" in err
+    assert ok(["hunks", "a.txt"], capsys).strip() == "no changes in a.txt"
+
+
+def test_log_budget_keeps_the_largest_prefix(repo, monkeypatch, capsys):
+    """Whole, half, then one commit: a 302-commit log fell to one line."""
+    monkeypatch.chdir(repo)
+    lines = ok(["log", "-n", "7", "--max-tokens", "0"], capsys).splitlines()
+    tail = "(… 2 more commits elided for --max-tokens 9999)"
+    budget = gitbrief._est(lines[:5] + [tail])
+    out = ok(["log", "-n", "7", "--max-tokens", str(budget)], capsys)
+    assert out.splitlines()[:5] == lines[:5]
+    assert "(… 2 more commits elided" in out
+
+
+def test_pr_budget_keeps_the_largest_commit_prefix():
+    """A fixed 3-commit rung used 350 bytes of an 8000-byte budget."""
+    def render(k, per_file, with_symbols):
+        return ["x" * 39] * k        # 10 tokens a line
+    assert gitbrief._largest_pr(100, render, 255) == 25
+    assert gitbrief._largest_pr(100, render, 5) == 1
+    assert gitbrief._largest_pr(0, render, 5) == 0
+
+
+@pytest.mark.parametrize("value", ["0", "false", "off", "no", ""])
+def test_ceiling_off_values_keep_the_ceiling(monkeypatch, value):
+    """`=0` used to lift the ceiling: any non-empty string was truthy."""
+    monkeypatch.delenv("GIT_CEILING_DIRECTORIES", raising=False)
+    monkeypatch.setenv("GITBRIEF_NO_CEILING", value)
+    assert gitbrief._git_env()["GIT_CEILING_DIRECTORIES"] == \
+        os.path.expanduser("~")
+
+
+def test_ceiling_refusal_names_the_escape_hatch(tmp_path, monkeypatch,
+                                                capsys):
+    """A repo at $HOME is the one case the ceiling excludes; git's own
+    "not a git repository" was false there and pointed nowhere."""
+    home = tmp_path / "home"
+    (home / "sub").mkdir(parents=True)
+    g(home, "init", "-b", "main")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.delenv("GIT_CEILING_DIRECTORIES", raising=False)
+    monkeypatch.delenv("GITBRIEF_NO_CEILING", raising=False)
+    monkeypatch.chdir(home / "sub")
+    code, out, err = run(["log", "-n", "1"], capsys)
+    assert code == 2
+    assert "set GITBRIEF_NO_CEILING=1" in err

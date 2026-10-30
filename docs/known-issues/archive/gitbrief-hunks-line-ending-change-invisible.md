@@ -1,9 +1,9 @@
 # ISS — gitbrief hunks shows a line-ending-only change as identical lines
 
-Status: open
+Status: resolved
 Severity: papercut
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -48,3 +48,5 @@ output. LF lines and CRLF lines then come out byte-identical.
 ## What changed
 
 Nothing yet. Filed from the gitbrief/codediff audit (2026-10-29).
+
+Resolved: diffs are read without newline translation; a line-ending-only change is labelled `line endings only: LF → CRLF` and its changed lines end in `␍` (a both-sides-CRLF edit carries no marks); STATUS no longer claims `show FILE` is byte-identical, gitbrief v0.5.0.

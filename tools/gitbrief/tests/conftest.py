@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 import sys
 
@@ -47,9 +48,30 @@ def _isolated_git_env(monkeypatch):
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
 
 
+def _copy(template, tmp_path, names):
+    """Fresh copy of a session template, so every test may mutate its own.
+    Building the repo took ~3 s of git spawns per test on Windows; a copy
+    takes milliseconds. A remote url naming the template is re-pointed."""
+    for name in names:
+        shutil.copytree(str(template / name), str(tmp_path / name))
+    cfg = tmp_path / names[0] / ".git" / "config"
+    old = str(template).replace(os.sep, "/")
+    text = cfg.read_text(encoding="utf-8")
+    if old in text:
+        cfg.write_text(text.replace(old, str(tmp_path).replace(os.sep, "/")),
+                       encoding="utf-8")
+    return tmp_path / names[0]
+
+
 @pytest.fixture()
-def repo(tmp_path):
+def repo(tmp_path, _repo_template):
     """Scripted repo: upstream drift, staged+unstaged+untracked, 7 commits."""
+    return _copy(_repo_template, tmp_path, ["work", "origin.git"])
+
+
+@pytest.fixture(scope="session")
+def _repo_template(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp("repo_template")
     work = tmp_path / "work"
     work.mkdir()
     g(work, "init", "-b", "main")
@@ -61,7 +83,8 @@ def repo(tmp_path):
     commit_file(work, "hist.txt", "h1\nh2\nh3\n", "extend history")  # c5
     origin = tmp_path / "origin.git"
     g(tmp_path, "init", "--bare", str(origin))
-    g(work, "remote", "add", "origin", str(origin))
+    # forward slashes: _copy re-points the url as text
+    g(work, "remote", "add", "origin", str(origin).replace(os.sep, "/"))
     g(work, "push", "-u", "origin", "main")
     commit_file(work, "hist.txt", "h1\nh2\nh3\nh4\n", "will be behind")
     g(work, "push")
@@ -73,7 +96,7 @@ def repo(tmp_path):
     write(work, "a.py", A_V3)                           # unstaged +1 -1
     write(work, "b.txt", B_V2)                          # unstaged +1 -0
     write(work, "notes.txt", NOTES)                     # untracked +3
-    return work
+    return tmp_path
 
 
 TS_V1 = ("export function mount(el) {\n  return el;\n}\n\n"
@@ -88,8 +111,14 @@ APY_V2 = ("def alpha():\n    return 42\n\n\n"
 
 
 @pytest.fixture()
-def pr_repo(tmp_path):
+def pr_repo(tmp_path, _pr_template):
     """main + feature branch with known symbol-level edits."""
+    return _copy(_pr_template, tmp_path, ["prwork"])
+
+
+@pytest.fixture(scope="session")
+def _pr_template(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp("pr_template")
     work = tmp_path / "prwork"
     work.mkdir()
     g(work, "init", "-b", "main")
@@ -99,4 +128,4 @@ def pr_repo(tmp_path):
     commit_file(work, "a.py", APY_V2, "rework python symbols")
     commit_file(work, "web.ts", TS_V2, "add ts helper")
     commit_file(work, "data.csv", "x,y\n1,2\n", "add data")
-    return work
+    return tmp_path

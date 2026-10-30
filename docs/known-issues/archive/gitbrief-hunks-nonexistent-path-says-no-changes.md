@@ -1,9 +1,9 @@
 # ISS — gitbrief hunks says "no changes" for a path that does not exist
 
-Status: open
+Status: resolved
 Severity: papercut
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -33,3 +33,5 @@ check that `view_show` added.
 ## What changed
 
 Nothing yet. Filed from the gitbrief/codediff audit (2026-10-29).
+
+Resolved: an empty `hunks PATH` result now runs the same existence check as `show`: exit 2 with `nope.txt: no such file in the repo or working tree`, or `is untracked`, gitbrief v0.5.0.

@@ -1,5 +1,22 @@
 # gitbrief Changelog
 
+- 2026-10-29: v0.5.0 — **Wave-3 papercuts.** (1) Diffs are read without
+  universal-newline translation, so LF → CRLF no longer shows as identical
+  `-`/`+` lines: the file row says `line endings only: LF → CRLF` and the
+  changed lines end in `␍` when a file's endings disagree (both sides CRLF
+  carry no marks) (known-issue gitbrief-hunks-line-ending-change-invisible).
+  (2) `hunks PATH` for a path neither on disk nor tracked exits 2 with `no
+  such file in the repo or working tree`, and an untracked one says so,
+  instead of `no changes in` (gitbrief-hunks-nonexistent-path-says-no-changes).
+  (3) `log` and `pr` keep the largest commit prefix that fits: a 302-commit
+  log at the default budget printed 1 commit (126 bytes) and now prints 88
+  (~8 KB); `pr`'s fixed 3-commit rung is gone
+  (gitbrief-log-and-pr-ladders-overshoot-downward). (4)
+  `GITBRIEF_NO_CEILING=0` (or `false`/`no`/`off`) no longer lifts the
+  ceiling, and a discovery failure caused by the `$HOME` ceiling names
+  `GITBRIEF_NO_CEILING=1` (gitbrief-codediff-ceiling-refusal-reads-as-not-a-repo).
+  Test repos are built once per session and copied per test: suite 135.6 s
+  → 55.9 s (gitbrief-codediff-test-suites-take-100s). 11 new tests (67 total).
 - 2026-10-29: v0.4.4 — **`show A..B` failed with a cut-off git error.**
   `rev-parse --verify` exits 1 on a range but still prints both ends, and
   only stdout was checked, so the two-line string reached `git log` as one
