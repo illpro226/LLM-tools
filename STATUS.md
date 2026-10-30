@@ -23,13 +23,17 @@ the suite.
   contract at 80 lines, `CLAUDE.md` is one line, all six doc kinds exist, and
   both gates run.
 - **The MCP adapter shipped** (`docs/decisions/0004`, 2026-10-29):
-  `mcp/server.py` serves the core four as thin passthroughs, with schemas
-  measured at 674 tokens. It is not registered anywhere yet, and whether it
-  changes adoption is unmeasured (`mcp/STATUS.md`).
+  `mcp/server.py` (v0.1.3) serves the core four as thin passthroughs, with
+  schemas measured at 674 tokens and a 60s per-call timeout. It is not
+  registered anywhere yet, and whether it changes adoption is unmeasured
+  (`mcp/STATUS.md`).
 - `python scripts/test_all.py` runs every suite in parallel and states the
-  result in one screen: nine tools plus `mcp/`, 587 tests, 2026-10-29 (two
-  suites fail only when run from a worktree; see
-  `docs/known-issues/budget-tests-fail-under-long-checkout-paths.md`).
+  result in one screen: nine tools plus `mcp/`, all passing 2026-10-29
+  (counts live in each `STATUS.md`). The long-path budget-test failure in
+  worktrees is fixed.
+- 2026-10-29 audit: five sessions filed 76 known issues and three fix waves
+  (crashes/hangs/caps, wrong output, papercuts) resolved 75, archived under
+  `docs/known-issues/archive/`. Each tool's CHANGELOG has its entries.
 - The 2026-10-08 review's 24 known issues and 9 older ones are fixed and
   archived (2026-10-09), each pinned by a test that fails on the previous
   version. Among them: codediff filed a URL swap as a comment-only edit;
@@ -80,13 +84,17 @@ the suite.
   100 of 101 grep denials are chained calls the rewrite cannot touch.
   Non-recursive grep `-c`/`-l`/`-L` and `-q` are now allowed (18 of the 101).
   Next candidate: chained `grep -n` on short named files, undecided.
+- Open known issues: `guard-denials-cost-a-round-trip` (above),
+  `mcp-text-content-carries-crlf-on-windows` (re-scoped: the xread, structo
+  and gitbrief CLIs emit CRLF), `sgrep-rejects-dash-c-count-flag`.
 - Register the MCP adapter in an agent (Codex first, since it has no hooks)
   and record whether the core four get reached for more often.
 - Retire `doc/` and `START.md`, or write down why they stay.
 - Review follow-ups (suggestions, not decided):
   - One shared copy of duplicated code, or a test that fails when copies
-    differ. The JS scanner is in 4 tools, and `_git`/`fit` are repeated.
-    Two of the bugs were copies drifting. The Rust scanner is now in 2 tools
+    differ. The JS scanner is in xread, repomap, repoindex and codediff, and
+    each copy got its own regex-literal fix in the 2026-10-29 round; reconcile
+    them first. `_git`/`fit` are repeated. Two of the bugs were copies drifting. The Rust scanner is now in 2 tools
     (`xread.parse_rust`, `repoindex.extract._extract_rust`) and adds to that.
   - A shared odd-input fixture set (BOM, CRLF, `\f`, spaces/quotes in
     paths, binary, empty) run against every tool.
@@ -94,5 +102,3 @@ the suite.
     Each `main` catches everything.
   - NUL-separated git output (`-z`) in gitbrief's status/numstat parses
     (codediff's are done).
-  - Only sgrep and `structo --select` write `\n` on Windows; every other
-    tool's stdout still writes `\r\n`.
