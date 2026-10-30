@@ -1,6 +1,6 @@
 # repoindex Status
 
-Implemented (v0.1.11) and passing tests.
+Implemented (v0.1.14) and passing tests.
 
 - `repoindex/` — importable package: `extract.py` (pure, filesystem-free
   `extract(path, source, lang=None) -> ExtractedFile`, ADR-006), `resolve.py`
@@ -32,14 +32,20 @@ Implemented (v0.1.11) and passing tests.
   re-parsed) to feed the repo-wide resolve/test-seed/Go-implements passes;
   everything commits in one transaction.
 - `sql` is read-only (`mode=ro` on a percent-quoted URI + a
-  write-statement pre-check); `status` reports freshness and per-language
+  write-statement pre-check) and prints an aligned table with no trailing
+  whitespace (multi-line cells are measured per line); on a corrupt or emptied index
+  it says to run `repoindex build`; `status` reports freshness and per-language
   file/symbol counts.
 - Discovery prunes `.gitignore`d directories (not just matching files),
   tolerates a non-utf-8 or BOM'd `.gitignore`, and reads sources as
   `utf-8-sig`. The JS/TS scanner carries a multi-line template literal
   across lines, and lines split on newlines only (a form feed does not
   shift line numbers).
-- Tests: `tests/test_repoindex.py` (84 tests) against a shared fixture repo
+- JS/TS and Go symbols carry their real `line_start`..`line_end` (the
+  closing brace, or the `;` of a brace-less declaration), from brace
+  counting over code with strings, comments, template literals, regex
+  literals (JS) and runes/raw strings (Go) removed.
+- Tests: `tests/test_repoindex.py` (93 tests) against a shared fixture repo
   (`tests/fixtures/repo/`) covering every relationship kind — a call cycle,
   an import cycle (`py/cyc_a.py` <-> `py/cyc_b.py`, added for `rq findcycles`),
   a dynamic/getattr call, an ambiguous bare name, reads/writes, a resolvable
@@ -51,9 +57,7 @@ Implemented (v0.1.11) and passing tests.
 Not done / later: Rust/C++ extractors (Later milestone per ROADMAP.md);
 JS/TS and Go call refs never see through a receiver (`obj.method()` is
 always heuristic — no type inference); inherits/implements store the raw
-parent/interface name rather than a resolved qualname; JS/TS template
-literals spanning multiple lines aren't state-tracked (their inner braces
-can skew depth, same limitation as xread/repomap); a dotted whole-module
+parent/interface name rather than a resolved qualname; a dotted whole-module
 import (`import a.b`) still resolves only with an alias; Python ABCs
 imported from another file register as `inherits`, not `implements`
 (abstractness is only detected same-file); bare-name decorators

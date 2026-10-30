@@ -358,6 +358,11 @@ def _strip_js_noise(line, state):
             state["comment"] = True
             i += 2
             continue
+        if ch == "/" and _regex_may_start(out):
+            end = _regex_end(line, i)
+            if end != -1:
+                i = end  # a `{` in /\{/ or /[{]/ is not code
+                continue
         if ch in "'\"`":
             quote, j = ch, i + 1
             while j < n:
@@ -374,6 +379,50 @@ def _strip_js_noise(line, state):
         out.append(ch)
         i += 1
     return "".join(out)
+
+
+# A `/` starts a regex literal, not a division, when the previous code token
+# cannot end an expression: start of line, an operator/opening punctuator,
+# or a keyword like `return`.
+_REGEX_PREV_PUNCT = set("(,=:[!&|?{};+-*%~^<>")
+_REGEX_PREV_WORDS = {"return", "typeof", "case", "do", "else", "in", "of",
+                     "new", "delete", "void", "throw", "instanceof", "yield",
+                     "await"}
+_TRAILING_WORD = re.compile(r"([A-Za-z_$][\w$]*)\s*$")
+
+
+def _regex_may_start(out):
+    prev = "".join(out).rstrip()
+    if not prev:
+        return True
+    if prev[-1] in _REGEX_PREV_PUNCT:
+        return True
+    m = _TRAILING_WORD.search(prev)
+    return bool(m) and m.group(1) in _REGEX_PREV_WORDS
+
+
+def _regex_end(line, start):
+    """Index just past a regex literal opening at line[start] == '/'
+    (flags included), or -1 if it does not close on this line -- then the
+    `/` is taken as division. `/` inside a [...] class does not close it."""
+    j, n, in_class = start + 1, len(line), False
+    while j < n:
+        c = line[j]
+        if c == "\\":
+            j += 2
+            continue
+        if in_class:
+            if c == "]":
+                in_class = False
+        elif c == "[":
+            in_class = True
+        elif c == "/":
+            j += 1
+            while j < n and (line[j].isalnum() or line[j] in "_$"):
+                j += 1
+            return j
+        j += 1
+    return -1
 
 
 def _template_close(line):
@@ -497,6 +546,30 @@ def _split_import_names(blob):
     return out
 
 
+def _close_ts_spans(open_spans, code, depth, new_depth, i):
+    """Set line_end for symbols this line closes. `code` is noise-stripped
+    (strings, comments, template and regex literals gone), so its braces are
+    real. A symbol closes on the line where the depth comes back to its
+    declaration depth after having gone deeper (its body `{...}`); one that
+    never opened a brace closes on the first line ending in `;` at its
+    depth (`const f = x => x + 1;`, an overload signature)."""
+    peak = run = depth
+    for ch in code:
+        if ch == "{":
+            run += 1
+            peak = max(peak, run)
+        elif ch == "}":
+            run -= 1
+    for span in list(open_spans):
+        sym, start, seen = span
+        if peak > start:
+            span[2] = seen = True
+        if (seen and new_depth <= start) or (
+                not seen and new_depth <= start and code.endswith(";")):
+            sym.line_end = i
+            open_spans.remove(span)
+
+
 def _extract_ts(path, source, lang):
     lines = split_lines(source)
     symbols, refs, imports, inherits, implements = [], [], [], [], []
@@ -511,6 +584,10 @@ def _extract_ts(path, source, lang):
     # instead of binding them to an unrelated repo-wide symbol.
     region = None  # {"start": depth-at-open, "bound": set()}
     buffer = []
+    # Symbols whose closing line is not yet known: [symbol, depth at the
+    # declaration, body brace seen]. See _close_ts_spans.
+    open_spans = []
+    last_code_line = 0
 
     def _flush_region():
         nonlocal region
@@ -552,6 +629,7 @@ def _extract_ts(path, source, lang):
             # inside that noise and must not move the depth counter.
             continue
 
+        n_before = len(symbols)
         declared_name = None  # this line's own declared name, if any --
         # excluded from call-ref scanning below so a declaration line
         # (e.g. "function buildShapes() {") isn't also read as a call.
@@ -610,6 +688,14 @@ def _extract_ts(path, source, lang):
                 declared_name = "constructor"
                 func_decl = True
 
+        if len(symbols) > n_before:
+            # A new declaration ends any brace-less one still waiting for
+            # its body (`const f = x =>` with an expression body, no `;`).
+            for span in [s for s in open_spans if not s[2]]:
+                span[0].line_end = max(span[0].line_start, last_code_line)
+                open_spans.remove(span)
+            open_spans.append([symbols[-1], depth, False])
+
         if region is not None:
             region["bound"] |= _ts_line_bindings(code)
         elif func_decl or _TS_ARROW_PARAM.search(code) or _TS_ANON_FUNC.search(code):
@@ -634,14 +720,18 @@ def _extract_ts(path, source, lang):
             (buffer if region is not None else refs).append(ref)
 
         new_depth = depth + code.count("{") - code.count("}")
+        _close_ts_spans(open_spans, code, depth, new_depth, i)
         while class_stack and new_depth <= class_stack[-1][1]:
             class_stack.pop()
         depth = max(0, new_depth)
+        last_code_line = i
         if region is not None and depth <= region["start"]:
             _flush_region()
 
     if region is not None:
         _flush_region()
+    for span in open_spans:  # unclosed at EOF: runs to the end
+        span[0].line_end = max(span[0].line_start, len(lines))
     return ExtractedFile(path=path, language=lang, symbols=symbols,
                           refs=refs, imports=imports, inherits=inherits,
                           implements=implements)
@@ -718,9 +808,61 @@ def _go_body_bindings(code):
     return bound
 
 
+def _strip_go_noise(line, state):
+    """Remove comments, strings, runes and raw strings so bracket counting
+    sees only code. Block comments and raw (backtick) strings can span
+    lines; state carries them."""
+    out = []
+    i, n = 0, len(line)
+    while i < n:
+        if state["comment"]:
+            end = line.find("*/", i)
+            if end == -1:
+                return "".join(out)
+            state["comment"] = False
+            i = end + 2
+            continue
+        if state["raw"]:
+            end = line.find("`", i)
+            if end == -1:
+                return "".join(out)
+            state["raw"] = False
+            i = end + 1
+            continue
+        if line.startswith("//", i):
+            break
+        if line.startswith("/*", i):
+            state["comment"] = True
+            i += 2
+            continue
+        ch = line[i]
+        if ch == "`":
+            state["raw"] = True
+            i += 1
+            continue
+        if ch in "\"'":
+            j = i + 1
+            while j < n and line[j] != ch:
+                j += 2 if line[j] == "\\" else 1
+            i = j + 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _extract_go(path, source):
     lines = split_lines(source)
     symbols, refs, imports = [], [], []
+    # Spans: every top-level declaration starts at bracket depth 0 (gofmt
+    # puts it at column 0) and ends on the line where the combined {} + ()
+    # depth is back to 0 -- the func body's `}`, a `var (` block's `)`, or
+    # the declaration line itself for `type ID int`. Parens count so a
+    # signature wrapped over several lines stays open until its body ends.
+    noise = {"comment": False, "raw": False}
+    depth = 0
+    open_spans = []
+    n_spanned = 0
     go_interfaces = {}
     in_import_block = False
     current_func = None  # (qualname, receiver_type_or_None)
@@ -739,6 +881,23 @@ def _extract_go(path, source):
         bound.clear()
 
     for i, raw in enumerate(lines, 1):
+        # Span bookkeeping runs first, for the previous line: the loop body
+        # below has many early `continue`s.
+        open_spans.extend(symbols[n_spanned:])
+        n_spanned = len(symbols)
+        if depth == 0:
+            for sym in open_spans:
+                sym.line_end = i - 1
+            open_spans.clear()
+        in_noise = noise["comment"] or noise["raw"]
+        bare = _strip_go_noise(raw, noise)
+        depth = max(0, depth + bare.count("{") + bare.count("(")
+                    - bare.count("}") - bare.count(")"))
+        if in_noise:
+            # The line starts inside a raw string or block comment: a
+            # column-0 `func x(` here is text, not a declaration.
+            continue
+
         stripped = raw.strip()
         code = raw.split("//", 1)[0]
 
@@ -827,6 +986,8 @@ def _extract_go(path, source):
                                    line_start=i, line_end=i,
                                    exported=name[:1].isupper()))
 
+    for sym in open_spans + symbols[n_spanned:]:
+        sym.line_end = len(lines)  # closed by the last line, or unclosed
     _flush_func()
     return ExtractedFile(path=path, language="go", symbols=symbols,
                           refs=refs, imports=imports,

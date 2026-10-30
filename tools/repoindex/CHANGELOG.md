@@ -1,5 +1,30 @@
 # repoindex Changelog
 
+- 2026-10-29: v0.1.14 - **`sql` on a corrupt index says to rebuild.** It
+  printed the bare sqlite error (`repoindex sql: file is not a database`),
+  which reads like a bad query. When a query fails and the index does not
+  open with its `files` table, the message names the index file as
+  unreadable and says to run `repoindex build` (exit 2, as before). Query errors on a healthy index are unchanged.
+  4 new tests (93 total).
+- 2026-10-29: v0.1.13 - **`sql` output carries no padding waste.** Columns
+  were padded to their widest whole value, so a multi-line cell
+  (`select sql from sqlite_master`) padded every line out to its full length:
+  ~65% of the output was spaces (6022 -> 2423 bytes on this repo's index).
+  Cells are now split into lines and measured per line, the last column is
+  never padded, and no line has trailing whitespace. 1 new test (89 total)
+  (known-issue `repoindex-sql-output-padded-with-whitespace`).
+- 2026-10-29: v0.1.12 - **JS/TS and Go symbols span their body.** Every
+  JS/TS/Go symbol was stored with `line_end == line_start`, so codediff read
+  a function-body edit as "module-level code changed". JS/TS symbols now end
+  on the line where the brace depth returns to the declaration's depth
+  after opening a body, or on the first `;` at that depth if no brace opens
+  (`const f = x => x + 1;`); Go declarations end where the combined `{}`/`()`
+  depth returns to 0. The JS/TS noise stripper now also removes regex
+  literals (a `{` in `/\{/` raised the depth for good and lost every later
+  declaration); a new Go stripper drops comments, strings, runes and
+  multi-line raw strings, and a column-0 `func` inside a raw string is no
+  longer a declaration. 4 new tests (88 total) (known-issue
+  `repoindex-js-ts-go-symbol-spans-are-one-line`).
 - 2026-10-29: v0.1.11 - **A file that fails to parse is recorded, not
   silently empty.** `ExtractedFile` has a new `parse_error` field (None when
   the parse succeeded). The extractor catches `SyntaxError`, plus the

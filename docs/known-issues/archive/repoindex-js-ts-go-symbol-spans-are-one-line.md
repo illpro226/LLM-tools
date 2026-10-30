@@ -53,3 +53,5 @@ Go funcs either. Not verified: which scanner that stack belongs to.
 
 Nothing yet. Found in the 2026-10-29 audit (repoindex slice). The codediff
 symptom was not filed separately.
+
+Resolved: brace-depth span tracking for JS/TS (closing brace, or `;` when no body brace) and Go (combined {}/() depth back to 0), over code with strings/comments/template and regex literals (JS) and runes/raw strings (Go) stripped; codediff now reports `compute()  2 → 3` for the repro, repoindex v0.1.12

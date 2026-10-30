@@ -32,3 +32,5 @@ The fix updated the implemented list but not the limitations list.
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 audit.
+
+Resolved: dropped the stale "Not done" sentence from STATUS.md (behaviour already covered by test_symbols_after_a_multiline_template_literal_are_found), repoindex v0.1.11 (docs only)

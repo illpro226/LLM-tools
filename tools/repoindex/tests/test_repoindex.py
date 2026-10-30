@@ -386,6 +386,20 @@ def test_sql_select_column_aligned(repo, capsys):
     assert "py/mathutil.py" in lines[2]
 
 
+def test_sql_output_has_no_padding_waste(repo, capsys):
+    """Each column was padded to its widest whole value: a multi-line
+    sqlite_master.sql made ~65% of the output trailing spaces (known-issue
+    repoindex-sql-output-padded-with-whitespace)."""
+    cli.build(str(repo))
+    capsys.readouterr()
+    assert cli.sql(str(repo), "SELECT name, sql FROM sqlite_master") == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines and not [ln for ln in lines if ln != ln.rstrip()]
+    longest_sql_line = max(len(ln) for ln in lines[2:])
+    assert len(lines[1]) < 60 and longest_sql_line < 120
+    assert any(ln.startswith(" ") and "path TEXT" in ln for ln in lines)
+
+
 @pytest.mark.parametrize("stmt", [
     "DELETE FROM files",
     "UPDATE files SET path='x'",
@@ -762,6 +776,64 @@ def test_rust_symbols_have_spans_and_qualified_methods():
     }
 
 
+# --------------------------------------------- v0.1.12 JS/TS/Go spans
+
+def _spans(path, src):
+    return {s.qualname.split("::")[-1]: (s.line_start, s.line_end)
+            for s in extract.extract(path, src).symbols}
+
+
+def test_js_and_go_funcs_span_their_body():
+    """Every JS/TS/Go symbol had line_end == line_start, so codediff read a
+    body edit as 'module-level code changed' (known-issue
+    repoindex-js-ts-go-symbol-spans-are-one-line)."""
+    js = ("export function compute(x) {\n  const y = x * 2;\n"
+          "  return y + 1;\n}\n")
+    go = ("package m\n\nfunc Compute(x int) int {\n\ty := x * 2\n"
+          "\treturn y + 1\n}\n")
+    assert _spans("m.js", js) == {"compute": (1, 4)}
+    assert _spans("m.go", go) == {"Compute": (3, 6)}
+
+
+def test_ts_spans_for_classes_methods_and_arrows():
+    src = ("const arrow = (a) => a + 1;\n"            # 1
+           "const block = (a) => {\n"                  # 2
+           "  return `x ${a} {`;\n};\n"                # 3-4
+           "export class C extends B {\n"              # 5
+           "  m(a: string): string {\n    return a;\n  }\n"  # 6-8
+           "  n() { return '}'; }\n"                   # 9
+           "}\n"                                       # 10
+           "export function wrapped(\n  a: number,\n) {\n"  # 11-13
+           "  return a / 2 / 3;\n}\n")                 # 14-15
+    assert _spans("t.ts", src) == {
+        "arrow": (1, 1), "block": (2, 4), "C": (5, 10), "C.m": (6, 8),
+        "C.n": (9, 9), "wrapped": (11, 15)}
+
+
+def test_js_regex_literal_braces_do_not_skew_depth():
+    """`{` inside a regex literal counted as code: the depth never came back
+    to 0 and every later top-level declaration was lost."""
+    src = ("const re = /\\{/;\n"
+           "function after(s) {\n"
+           "  if (re.test(s)) { return /[{/]/g.exec(s); }\n"
+           "  return s.split(/}/);\n}\n"
+           "function last() { return 1; }\n")
+    assert _spans("r.js", src) == {"after": (2, 5), "last": (6, 6)}
+
+
+def test_go_spans_skip_strings_runes_and_raw_strings():
+    src = ("package m\n\n"
+           "func Compute(x int) int {\n"   # 3
+           "\ts := \"}\"\n\tr := '{'\n"
+           "\t_ = `{\nfunc Fake() {\n`\n"   # 6-8: raw string, not a decl
+           "\treturn len(s) + int(r)\n}\n"  # 9-10
+           "\ntype ID int\n\n"              # 12
+           "type S struct {\n\tA int\n}\n"  # 14-16
+           "\nfunc (s *S) M(\n\tx int,\n) int {\n\treturn x\n}\n")  # 18-22
+    assert _spans("m.go", src) == {
+        "Compute": (3, 10), "ID": (12, 12), "S": (14, 16), "S.M": (18, 22)}
+
+
 # ------------------------------------------------- index file robustness
 
 def _n_files(repo):
@@ -794,6 +866,28 @@ def test_status_on_corrupt_index_is_one_line_error(repo, capsys, kind):
     assert rc == 2
     assert len(err.splitlines()) == 1
     assert "index.db" in err and "repoindex build" in err
+
+
+@pytest.mark.parametrize("kind", ["garbage", "empty", "truncated"])
+def test_sql_on_corrupt_index_says_to_rebuild(repo, capsys, kind):
+    """Printed a bare `repoindex sql: file is not a database`, which reads
+    like a bad query rather than a broken index."""
+    cli.build(str(repo))
+    _write_bad_index(repo, kind)
+    capsys.readouterr()
+    rc = cli.sql(str(repo), "SELECT path FROM files")
+    err = capsys.readouterr().err.strip()
+    assert rc == 2
+    assert len(err.splitlines()) == 1
+    assert "index.db" in err and "repoindex build" in err
+
+
+def test_sql_query_error_on_a_good_index_has_no_rebuild_hint(repo, capsys):
+    cli.build(str(repo))
+    capsys.readouterr()
+    assert cli.sql(str(repo), "SELECT nope FROM files") == 2
+    err = capsys.readouterr().err
+    assert "no such column" in err and "build" not in err
 
 
 @pytest.mark.parametrize("kind", ["garbage", "empty", "truncated"])
