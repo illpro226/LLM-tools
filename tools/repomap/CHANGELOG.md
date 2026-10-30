@@ -1,5 +1,10 @@
 # repomap Changelog
 
+- 2026-10-29: v0.6.4 — **a negative `--max-tokens` meant unbounded**
+  (`max(0, N)`), so a typo like `-1` lifted the cap with no note (~100k
+  tokens on a 3,000-file tree). N < 0 is now refused with exit 2
+  (`must be >= 0`), as in sgrep v0.8.1; only `0` means unbounded. 1 new
+  test (45 total).
 - 2026-10-29: v0.6.3 — **a `{` inside a JS/TS regex literal hid every
   later top-level symbol** (`const r = /[{]/;` left depth at 1). The JS/TS
   scanner now strips a regex literal like a string: a `/` opens one after
