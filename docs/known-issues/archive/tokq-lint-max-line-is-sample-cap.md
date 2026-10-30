@@ -29,3 +29,5 @@ computes `max(len(l) for l in sample.splitlines())` over that sample.
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 audit.
+
+Resolved: the message says bytes, and a line cut off by the sniff window reads `max line >=65536 bytes; first 64 KB sampled`; tokq v0.2.1

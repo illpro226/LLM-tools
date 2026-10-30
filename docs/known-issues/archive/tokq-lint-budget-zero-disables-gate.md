@@ -35,3 +35,5 @@ budget and gets 0 passes silently.
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 audit.
+
+Resolved: the gate is off only when `--budget` is absent; `--budget 0` fails any non-empty PATH (help + ADR-004 contract), and negative values exit 2; tokq v0.2.1

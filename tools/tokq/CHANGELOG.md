@@ -1,5 +1,16 @@
 # tokq Changelog
 
+- 2026-10-29: v0.2.1 — range checks and an honest max line.
+  **`lint --budget 0` disabled the gate**, because 0 doubled as "unset". The
+  gate is now off only when `--budget` is absent, and `--budget 0` fails any
+  non-empty PATH, as the help ("exit nonzero if any PATH exceeds N") and
+  ADR-004 say. **`dir --top 0` printed `(empty)` for a non-empty tree**, and
+  `--top -1` listed everything. `--top` must be >= 1, and `--budget` and
+  `--max-tokens` must be >= 0 (exit 2), as in sgrep, repomap and runlite.
+  `(empty)` now keys on "no files found". **`lint` reported the 64 KB sniff
+  window as a 10 MB line's "max line 65536 chars"**. It counts bytes, so the
+  message now says bytes, and a line cut off by the window reads `max line
+  >=65536 bytes; first 64 KB sampled`. 8 new tests (40 total).
 - 2026-10-09: v0.2.0 — `--max-tokens` defaults to 2000
   (docs/decisions/0011). Metering 400 files printed 400 rows; now the rows
   past the budget are elided and counted, and the total still prints.
