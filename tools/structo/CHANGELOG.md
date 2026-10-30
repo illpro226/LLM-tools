@@ -1,5 +1,21 @@
 # structo Changelog
 
+- 2026-10-29: v0.9.0 — wave-3 papercuts. **CSV:** a `.csv` whose header
+  has `;` and no `,` is read `;`-delimited (`delimiter ';'` in the
+  header); rows with a field count other than the header's get a
+  `ragged: N rows with ≠K fields (first: row R has F)` line, kept on every
+  ladder rung; header names, sample cells and min/max previews holding a
+  newline or other control character print JSON-escaped, so each output
+  line stays one line; an unterminated header quote is noted. **JSON:** a
+  key repeated within one object counts once (first value described, and
+  the header counts the repeats) instead of reporting 200% presence.
+  **`--path`/`--select`:** `a["b.c"]` or `a['b.c']` addresses a key that
+  holds `.` or `[`. **Flags:** `--sample` below 1, a negative
+  `--max-tokens` and an empty `--select` are usage errors (exit 2, as
+  xread); a CSV `--select` column not in the header exits 2 and lists the
+  columns. The JSON budget test no longer depends on checkout path length.
+  18 new tests (131 total).
+
 - 2026-10-29: v0.8.2 — **YAML aliases were reported as type `alias`, and
   `--raw` printed `*x`.** The event walker now records each anchored node
   (as structo's own tokens) and replays it at every alias, so `b: *x` has

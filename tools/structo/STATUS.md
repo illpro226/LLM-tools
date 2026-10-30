@@ -1,6 +1,6 @@
 # structo Status
 
-Implemented (v0.8.2) and passing tests.
+Implemented (v0.9.0) and passing tests.
 
 - `structo.py` — single-file CLI printing the schema and shape of a data
   file instead of its content. Formats: JSON, JSONL, YAML (via PyYAML —
@@ -32,7 +32,11 @@ Implemented (v0.8.2) and passing tests.
   to the pseudo-type `alias`, so an alias bomb stays bounded.
 - CSV/TSV: per-column type, null rate, min/max (numeric or lexicographic;
   omitted for booleans), cardinality (bounded distinct counter, `~` past
-  256), exactly 3 sample rows.
+  256), exactly 3 sample rows. A `.csv` whose header has `;` and no `,`
+  is read `;`-delimited (header says so). Rows whose field count differs
+  from the header's get a `ragged:` line; names and cells holding control
+  characters print JSON-escaped, and an unterminated header quote is
+  noted.
 - Logs: timestamp format (iso-8601/syslog/clf/epoch), exact line count,
   top message templates (numbers/hex/uuids/quoted strings normalized;
   `<hex>` needs an a-f letter, so long decimal ids stay `<n>`;
@@ -42,7 +46,10 @@ Implemented (v0.8.2) and passing tests.
   unmatched paths and out-of-range records exit 2. `[-1]` is the last
   record (ring buffer of the trailing |N|, so streaming holds); a negative
   index anywhere else is refused with the reason, since arrays inside a
-  document have no known length until they close.
+  document have no known length until they close. A key holding `.` or
+  `[` is quoted: `a["b.c"]` (JSON escapes) or `a['b.c']`. A key repeated
+  within one object counts once (first value described) and the header
+  says how many repeats there were.
 - `--raw` prints the exact value at `--path` instead of a schema:
   strings verbatim, everything else as JSON. Still streaming — JSONL
   parses one line, JSON uses a full-fidelity tokenizer mode that
@@ -75,7 +82,10 @@ Implemented (v0.8.2) and passing tests.
   CSV header or JSONL record; non-utf-8 TOML, malformed YAML, CSV errors
   and unreadable files are one-line errors with exit 2, not tracebacks.
   A CSV cell of any length is read (the 128 KiB default limit is lifted).
-- Tests: `tests/test_structo.py` (113 tests) over one committed fixture
+- Usage errors (argparse, exit 2): `--sample` below 1, a negative
+  `--max-tokens`, an empty `--select`. A CSV/TSV `--select` field naming
+  no header column exits 2 and lists the columns.
+- Tests: `tests/test_structo.py` (131 tests) over one committed fixture
   per format plus the generated large files (slow-marked).
 
 Not done / later: XML has no `--path` zoom and no `--select`; no

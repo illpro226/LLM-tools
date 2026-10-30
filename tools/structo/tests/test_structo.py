@@ -454,8 +454,9 @@ def test_budget_drops_examples_first(capsys):
     assert any(l.startswith("items:") for l in norm(out))
 
 
-def test_budget_collapses_nesting_but_keeps_top_level(capsys):
-    out = ok([fx("sample.json"), "--max-tokens", "70"], capsys)
+def test_budget_collapses_nesting_but_keeps_top_level(monkeypatch, capsys):
+    monkeypatch.chdir(FIX)   # relative path, as in the csv budget test below
+    out = ok(["sample.json", "--max-tokens", "70"], capsys)
     assert structo._est(out.splitlines()) <= 70
     lines = norm(out)
     for key in ("name:", "items:", "owner:"):   # top level survives
@@ -1019,3 +1020,100 @@ def test_yaml_alias_bomb_stays_bounded(tmp_path, capsys):
     out = ok([str(p)], capsys)
     assert time.perf_counter() - t0 < 10
     assert ": alias" in out
+
+
+# ---- wave-3 papercuts (docs/known-issues/archive/structo-*.md)
+
+def _write(tmp_path, name, data):
+    p = tmp_path / name
+    p.write_bytes(data.encode("utf-8"))
+    return str(p)
+
+
+def test_csv_ragged_rows_are_reported(tmp_path, capsys):
+    p = _write(tmp_path, "rag.csv", "a,b\n1,2\n3\n4,5,6\n")
+    out = ok([p], capsys)
+    assert "ragged: 2 rows with ≠2 fields (first: row 2 has 1)" in out
+    # survives the bottom rung of the ladder too
+    out = ok([p, "--max-tokens", "1"], capsys)
+    assert "ragged: 2 rows" in out
+
+
+def test_csv_even_rows_have_no_ragged_note(tmp_path, capsys):
+    assert "ragged" not in ok([_write(tmp_path, "e.csv", "a,b\n1,2\n")],
+                              capsys)
+
+
+def test_csv_semicolon_delimiter_detected_from_header(tmp_path, capsys):
+    p = _write(tmp_path, "semi.csv", "a;b\n1;2\n")
+    out = ok([p], capsys)
+    assert "delimiter ';'" in out and "columns (2)" in out
+    assert ok([p, "--select", "b"], capsys).splitlines() == ["b", "2"]
+
+
+def test_csv_comma_header_with_semicolon_text_stays_comma(tmp_path, capsys):
+    out = ok([_write(tmp_path, "c.csv", "a,b;c\n1,2\n")], capsys)
+    assert "delimiter" not in out and "columns (2)" in out
+
+
+def test_csv_newline_in_header_is_escaped(tmp_path, capsys):
+    out = ok([_write(tmp_path, "nlh.csv", '"a\nb",c\n1,"x\ny"\n')], capsys)
+    assert '"a\\nb"' in out and '"x\\ny"' in out    # header, sample row
+    assert 'min "x\\ny"' in out                     # and the min/max preview
+    lines = out.splitlines()
+    assert len(lines) == 7 and not any(l.startswith(("b", "y")) for l in lines)
+
+
+def test_csv_unterminated_header_quote_is_noted(tmp_path, capsys):
+    out = ok([_write(tmp_path, "u.csv", 'a,"b\n1,2\n')], capsys)
+    assert "unterminated quote?" in out and "rows 0" in out
+
+
+def test_duplicate_key_presence_stays_at_100(tmp_path, capsys):
+    out = ok([_write(tmp_path, "d.json", '{"a":1,"a":"x"}')], capsys)
+    assert "a: int 100%" in norm(out)[3]
+    assert "1 duplicate key (first value described)" in out
+    # in different objects a repeated name is not a duplicate
+    out = ok([_write(tmp_path, "d2.json", '[{"a":1},{"a":2}]')], capsys)
+    assert "duplicate key" not in out
+
+
+@pytest.mark.parametrize("spec", ['a["b.c"]', "a['b.c']", '["a"]["b.c"]'])
+def test_path_quotes_dotted_keys(tmp_path, capsys, spec):
+    p = _write(tmp_path, "p.json", '{"a":{"b.c":1,"b":{"c":2}}}')
+    assert ok([p, "--path", spec, "--raw"], capsys).strip() == "1"
+    assert ok([p, "--path", "a.b.c", "--raw"], capsys).strip() == "2"
+
+
+def test_path_quoted_key_in_select(tmp_path, capsys):
+    p = _write(tmp_path, "s.json", '[{"x.y":1},{"x.y":2}]')
+    assert ok([p, "--select", '["x.y"]'], capsys).splitlines()[1:] == \
+        ["1", "2"]
+
+
+def test_path_bad_quoting_is_a_usage_error(tmp_path, capsys):
+    p = _write(tmp_path, "p.json", '{"a":1}')
+    code, _, err = run([p, "--path", 'a["b'], capsys)
+    assert code == 2 and 'a["b.c"]' in err
+
+
+@pytest.mark.parametrize("argv,msg", [
+    (["--sample", "0"], "--sample must be at least 1"),
+    (["--sample", "-5"], "--sample must be at least 1"),
+    (["--max-tokens", "-1"], "--max-tokens must be 0 (unbounded) or more"),
+    (["--select", ""], "empty --select"),
+    (["--select", "  "], "empty --select"),
+])
+def test_bad_flag_values_are_usage_errors(tmp_path, capsys, argv, msg):
+    p = _write(tmp_path, "p.json", '{"a":1}')
+    with pytest.raises(SystemExit) as exc:
+        structo.main([p] + argv)
+    assert exc.value.code == 2
+    assert msg in capsys.readouterr().err
+
+
+def test_select_unknown_csv_column_is_an_error(tmp_path, capsys):
+    p = _write(tmp_path, "t.csv", "a,b\n1,2\n")
+    code, out, err = run([p, "--select", "a,zz"], capsys)
+    assert code == 2 and out == ""
+    assert "no column zz" in err and "columns: a, b" in err

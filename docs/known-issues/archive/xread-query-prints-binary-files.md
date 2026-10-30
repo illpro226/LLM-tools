@@ -1,9 +1,9 @@
 # ISS — xread `--query`/`--lines` print binary files as replacement-character junk
 
-Status: open
+Status: resolved
 Severity: papercut
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -30,3 +30,5 @@ sniff structo already has.
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 xread/structo audit.
+
+Resolved: a NUL byte in the first 8 KiB exits 2 with `PATH looks binary; no text to show` in every mode, xread v0.8.1
