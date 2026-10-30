@@ -45,7 +45,7 @@ try:
 except ImportError:  # pragma: no cover - Python < 3.11
     tomllib = None
 
-__version__ = "0.6.9"
+__version__ = "0.7.0"
 
 # ADR-007: the token cap is on by default. A pre-commit summary is read
 # while the context already holds the work that produced the diff, so it
@@ -131,12 +131,33 @@ def _git_env():
     that repo is the one you mean.
     """
     env = dict(os.environ)
-    if env.get("CODEDIFF_NO_CEILING") or "GIT_CEILING_DIRECTORIES" in env:
+    if _env_on("CODEDIFF_NO_CEILING") or "GIT_CEILING_DIRECTORIES" in env:
         return env
     home = os.path.expanduser("~")
     if home and os.path.isdir(home):
         env["GIT_CEILING_DIRECTORIES"] = home
     return env
+
+
+def _env_on(name):
+    """A switch variable is on unless unset, empty, 0, false, no or off:
+    `=0` used to lift the ceiling too, the opposite of how it reads."""
+    return os.environ.get(name, "").strip().lower() not in (
+        "", "0", "false", "no", "off")
+
+
+def _ceiling_hint():
+    """Why discovery failed, when it was this tool's ceiling that stopped
+    it: git's "not a git repository" is false for a repo at $HOME, which
+    git itself sees, and nothing else pointed at the escape hatch."""
+    env = _git_env()
+    home = os.path.expanduser("~")
+    if (env.get("GIT_CEILING_DIRECTORIES") == home
+            and "GIT_CEILING_DIRECTORIES" not in os.environ
+            and os.path.exists(os.path.join(home, ".git"))):
+        return (" (git discovery stops at $HOME; set CODEDIFF_NO_CEILING=1 "
+                "if the repo at %s is the one you mean)" % home)
+    return ""
 
 
 def _git(*args, ok_codes=(0,)):
@@ -212,11 +233,36 @@ def _load_extract(lib_dir=None):
 
 # ------------------------------------------------------- target resolve ---
 
+_EMPTY_TREE = {"sha1": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+               "sha256": "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9"
+                         "b939dd74decc5321"}
+
+
+def _empty_tree():
+    """The empty tree's id in this repo's object format: what a first
+    commit is reviewed against when HEAD names nothing yet."""
+    fmt = _git("rev-parse", "--show-object-format", ok_codes=(0, 128,
+                                                              129)).strip()
+    return _EMPTY_TREE.get(fmt, _EMPTY_TREE["sha1"])
+
+
+def _head_exists():
+    return _git("rev-parse", "--verify", "-q", "HEAD",
+                ok_codes=(0, 1)).strip() != ""
+
+
 def resolve_target(target, staged):
     """(before_rev, after_rev, label). after_rev None = working tree,
     ':0' = the index."""
     if staged and target:
         raise CodediffError("--staged takes no revision argument")
+    if not target and not _head_exists():
+        # An unborn branch: the bare `HEAD` default reached git as a path
+        # and the error read like a bug. The empty tree is what a first
+        # commit's review is against.
+        return (_empty_tree(), ":0" if staged else None,
+                "%s vs empty tree (no commits yet)"
+                % ("staged" if staged else "working tree"))
     if staged:
         return "HEAD", ":0", "staged vs HEAD"
     if not target:
@@ -245,6 +291,10 @@ def _one_rev(spec):
     except CodediffError:
         out = []
     if len(out) != 1:
+        if "HEAD" in spec and not _head_exists():
+            raise CodediffError("no commits yet; %s names nothing (run "
+                                "codediff with no revision to review "
+                                "against the empty tree)" % spec)
         raise CodediffError("unknown revision: %s (expected one revision "
                             "or A..B)" % spec)
     return spec
@@ -559,6 +609,35 @@ def _body_details(b_lines, a_lines, ef_b, ef_a, sym_b, sym_a):
     return details, sym_a.line_start
 
 
+def _without_docstrings(lines, sym):
+    """ast dump of one Python symbol's source with every docstring removed,
+    or None when it does not parse on its own."""
+    import ast
+    import textwrap
+    src = textwrap.dedent("\n".join(_body_lines(lines, sym)))
+    try:
+        tree = ast.parse(src)
+    except SyntaxError:
+        return None
+    for node in ast.walk(tree):
+        body = getattr(node, "body", None)
+        if (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                              ast.ClassDef)) and body
+                and isinstance(body[0], ast.Expr)
+                and isinstance(body[0].value, ast.Constant)
+                and isinstance(body[0].value.value, str)):
+            node.body = body[1:] or [ast.Pass()]
+    return ast.dump(tree)
+
+
+def _docstring_only(b_lines, a_lines, sb, sa):
+    """True when two versions of a Python symbol differ only in their
+    docstrings. A docstring edit was filed under Behavior changes, a false
+    positive for the reviewer scanning that section."""
+    before = _without_docstrings(b_lines, sb)
+    return before is not None and before == _without_docstrings(a_lines, sa)
+
+
 def _is_deprecated(lines, sym):
     lo = max(0, sym.line_start - 3)  # decorators/comments just above
     text = "\n".join(lines[lo:sym.line_end])
@@ -816,6 +895,10 @@ def analyze_file(entry, before_src, after_src, extract, lang, out):
             add("behavior", "~ %s  %s" % (name, ", ".join(details)
                                           if details else "value changed"),
                 line)
+            continue
+        if lang == "python" and _docstring_only(b_lines, a_lines, sb, sa):
+            add("mechanical", "~ %s  docstring changed"
+                % _display(name, sa), sa.line_start)
             continue
         sig_b = _signature(b_lines, sb, lang)
         sig_a = _signature(a_lines, sa, lang)
@@ -1464,7 +1547,7 @@ def risk_flags(out, entries, root, cfg, no_update, repoindex_cmd):
 # -------------------------------------------------------------- render ---
 
 def _render_section(lines, title, items, width, collapse=None,
-                    strip_detail=False):
+                    strip_detail=False, head=None):
     if not items:
         return
     lines.append("")
@@ -1473,17 +1556,20 @@ def _render_section(lines, title, items, width, collapse=None,
                      % (title, len(items)))
         return
     lines.append(title)
-    for e in items:
+    shown = items if head is None else items[:head]
+    for e in shown:
         text = e["text"]
         if strip_detail and "  " in text:
             text = text.split("  ")[0]
         ref = "%s:%d" % (e["path"], e["line"])
         lines.append("  %-*s  %s" % (width, text, ref))
+    if len(shown) < len(items):
+        lines.append("  (… %d more)" % (len(items) - len(shown)))
 
 
 def render(label, entries, out, flags, notes, unanalyzed, counts, budget):
     def build(mech_count=False, strip_detail=False, counts_only=False,
-              reduced=None):
+              reduced=None, head=None):
         lines = ["codediff: %s (%d file%s)" % (label, len(entries),
                  "" if len(entries) == 1 else "s")]
         width = max((len(e["text"]) for sec in SECTION_ORDER
@@ -1496,7 +1582,8 @@ def render(label, entries, out, flags, notes, unanalyzed, counts, budget):
                 collapse = "count"
             _render_section(lines, SECTION_TITLES[sec], out[sec], width,
                             collapse=collapse,
-                            strip_detail=strip_detail and sec == "behavior")
+                            strip_detail=strip_detail and sec == "behavior",
+                            head=head)
         lines += _unanalyzed_note(unanalyzed, entries, counts,
                                   max_names=5 if reduced else None)
         lines.append("")
@@ -1514,12 +1601,31 @@ def render(label, entries, out, flags, notes, unanalyzed, counts, budget):
             lines.append("(reduced for --max-tokens: %s)" % reduced)
         return lines
 
+    def headed():
+        # The largest per-section head that fits. Without this rung a
+        # large diff went from every entry straight to bare counts, using
+        # ~3% of the budget and giving no path:line at all.
+        def at(k):
+            return build(mech_count=True, strip_detail=True, head=k,
+                         reduced="first %d entr%s per section"
+                         % (k, "y" if k == 1 else "ies"))
+        lo, hi, best = 1, max(len(out[s]) for s in SECTION_ORDER), None
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            lines = at(mid)
+            if _est(lines) <= budget:
+                best, lo = lines, mid + 1
+            else:
+                hi = mid - 1
+        return best or at(1)
+
     return fit([
         lambda: build(),
         lambda: build(mech_count=True,
                       reduced="mechanical collapsed to a count"),
         lambda: build(mech_count=True, strip_detail=True,
                       reduced="behavior details dropped"),
+        headed,
         lambda: build(counts_only=True,
                       reduced="per-section counts only"),
     ], budget)
@@ -1586,7 +1692,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     try:
-        root = _git("rev-parse", "--show-toplevel").strip()
+        try:
+            root = _git("rev-parse", "--show-toplevel").strip()
+        except CodediffError as exc:
+            raise CodediffError(str(exc) + _ceiling_hint())
         extract, detect_language = _load_extract(args.repoindex_lib)
         before_rev, after_rev, label = resolve_target(args.target,
                                                       args.staged)

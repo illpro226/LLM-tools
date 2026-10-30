@@ -1,9 +1,9 @@
 # ISS — codediff lists a docstring-only edit under "Behavior changes"
 
-Status: open
+Status: resolved
 Severity: papercut
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-10-29
 
 ## What broke
 
@@ -33,3 +33,5 @@ described, but it is filed in the behavior bucket.
 ## What changed
 
 Nothing yet. Filed from the gitbrief/codediff audit (2026-10-29).
+
+Resolved: a Python symbol whose ast differs only in docstrings reports as Mechanical `~ alpha()  docstring changed`; a docstring plus code edit stays Behavior, codediff v0.7.0.
