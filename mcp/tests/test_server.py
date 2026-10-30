@@ -229,6 +229,31 @@ def test_missing_cwd_is_a_tool_error(session, tmp_path):
     result = session.call("xread", {"files": ["a"],
                                     "cwd": str(tmp_path / "absent")})
     assert result["isError"] is True
+    # it names the argument and the path, not a bare WinError 267 (v0.1.3)
+    assert result["content"][0]["text"] == (
+        "mcp: cwd: %s: not a directory" % (tmp_path / "absent"))
+
+
+@pytest.mark.parametrize("message", [
+    {"jsonrpc": "2.0", "id": None, "method": "ping"},
+    {"jsonrpc": "2.0", "id": True, "method": "ping"},
+    {"jsonrpc": "2.0", "id": {"a": 1}, "method": "ping"},
+    {"jsonrpc": "2.0", "id": 1.5, "method": "ping"},
+    {"id": 1, "method": "ping"},
+    {"jsonrpc": "1.0", "id": 1, "method": "ping"},
+    {"jsonrpc": "2.0", "id": None, "method": "tools/call",
+     "params": {"name": "xread", "arguments": {"files": ["a"]}}},
+])
+def test_invalid_envelopes_are_rejected(message):
+    """These were answered as valid and echoed the id (v0.1.3)."""
+    assert server.handle(message) == {
+        "jsonrpc": "2.0", "id": None,
+        "error": {"code": -32600, "message": "invalid request"}}
+
+
+def test_string_ids_are_valid():
+    assert server.handle({"jsonrpc": "2.0", "id": "a", "method": "ping"}) \
+        == {"jsonrpc": "2.0", "id": "a", "result": {}}
 
 
 def test_protocol_errors(session):

@@ -36,3 +36,5 @@ here because `subprocess` raises with no filename.
 server.py:182–183 return `str(exc)` for any `OSError` from `subprocess.run`.
 
 ## What changed
+
+Resolved: an `OSError` with a `cwd` that is not a directory now reads `mcp: cwd: <path>: not a directory`; other OS errors keep `str(exc)`; mcp v0.1.3

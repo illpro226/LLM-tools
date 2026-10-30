@@ -141,7 +141,15 @@ def test_lint_minified_by_name(capsys):
 def test_lint_minified_by_long_lines(capsys):
     _, out, _ = lint([fx("bundle.js")], capsys)
     assert "MINIFIED" in out
-    assert "max line 1200 chars" in out
+    assert "max line 1200 bytes" in out
+
+
+def test_lint_max_line_past_the_sample_says_so(tmp_path, capsys):
+    """A 10 MB line was reported as `max line 65536 chars` (v0.2.1)."""
+    big = tmp_path / "big.txt"
+    big.write_text("word " * 40000, encoding="utf-8")
+    _, out, _ = lint([str(big)], capsys)
+    assert "max line >=65536 bytes; first 64 KB sampled" in out
 
 
 def test_lint_high_entropy(capsys):
@@ -200,6 +208,29 @@ def test_budget_exceeded_exits_nonzero(capsys):
     code, out, _ = lint([fx("plain_100b.txt")], capsys, "--budget", "26")
     assert code == 1
     assert "BUDGET EXCEEDED" in out
+
+
+def test_budget_zero_fails_a_non_empty_path(capsys):
+    """`--budget 0` used to double as "off" and passed anything (v0.2.1)."""
+    code, out, _ = lint([fx("plain_100b.txt")], capsys, "--budget", "0")
+    assert code == 1
+    assert "BUDGET EXCEEDED" in out
+
+
+def test_no_budget_is_no_gate(capsys):
+    code, out, _ = lint([fx("plain_100b.txt")], capsys)
+    assert code == 0 and "BUDGET EXCEEDED" not in out
+
+
+@pytest.mark.parametrize("argv", [
+    ["dir", ".", "--top", "0"], ["dir", ".", "--top", "-1"],
+    ["lint", ".", "--budget", "-1"], ["lint", ".", "--max-tokens", "-5"],
+    ["x.txt", "--max-tokens", "-1"]])
+def test_out_of_range_ints_are_refused(argv, capsys):
+    with pytest.raises(SystemExit) as exc:
+        tokq.main(argv)
+    assert exc.value.code == 2
+    assert "must be >= " in capsys.readouterr().err
 
 
 # ------------------------------------------------------------------ startup

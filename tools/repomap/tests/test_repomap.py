@@ -3,6 +3,8 @@ import re
 import subprocess
 import sys
 
+import pytest
+
 import repomap
 
 REPOMAP = os.path.join(
@@ -584,3 +586,11 @@ def test_c_scanner_keeps_division_braces(tmp_path, capsys):
                                    "int g(void) {\n  return 1;\n}\n"})
     out = run([root, "--max-tokens", "0"], capsys)[1]
     assert "m.c:1" in out and "m.c:2" in out
+
+
+def test_negative_max_tokens_is_refused(tmp_path, capsys):
+    """-1 used to mean unbounded and silently lifted the cap (v0.6.4)."""
+    with pytest.raises(SystemExit) as exc:
+        repomap.main([str(tmp_path), "--max-tokens", "-1"])
+    assert exc.value.code == 2
+    assert "must be >= 0" in capsys.readouterr().err

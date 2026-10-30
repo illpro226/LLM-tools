@@ -35,7 +35,7 @@ import subprocess
 import sys
 import time
 
-__version__ = "0.7.5"
+__version__ = "0.7.6"
 
 EXIT_INTERNAL = 125   # runlite's own failure, never the wrapped command's
 EXIT_NOT_FOUND = 127
@@ -477,6 +477,38 @@ EXTRACTORS = [
 
 GENERIC = Extractor("generic", parse_generic, r"(?!)")
 
+# The runner's own one-line tally ("96 passed, 1 warning"). On a pass the
+# report is otherwise just the header, and the count is what a caller
+# checks a STATUS.md against - dropping it cost a re-run without runlite.
+_PYTEST_TALLY = re.compile(
+    r"^=*\s*(\d+ [a-z]+(?:, \d+ [a-z]+)*) in [\d.]+s\b.*?=*\s*$", re.M)
+_CARGO_TALLY = re.compile(
+    r"^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored", re.M)
+_JEST_TALLY = re.compile(r"^Tests:\s+(.+?)\s*$", re.M)
+_VITEST_TALLY = re.compile(r"^\s*Tests\s+(\d+ .+?)\s*$", re.M)
+_GO_OK = re.compile(r"^ok\s+\S+", re.M)
+
+
+def runner_tally(ext_name, log):
+    """The runner's summary counts as one short string, or ''."""
+    if ext_name == "pytest":
+        found = _PYTEST_TALLY.findall(log)
+        return found[-1] if found else ""
+    if ext_name == "cargo":
+        sums = [0, 0, 0]
+        found = _CARGO_TALLY.findall(log)
+        for row in found:
+            sums = [a + int(b) for a, b in zip(sums, row)]
+        return ("%d passed; %d failed; %d ignored" % tuple(sums)
+                if found else "")
+    if ext_name == "jest/vitest":
+        found = _JEST_TALLY.findall(log) or _VITEST_TALLY.findall(log)
+        return found[-1] if found else ""
+    if ext_name == "go test":
+        n = len(_GO_OK.findall(log))
+        return "%d package%s ok" % (n, "s"[: n != 1]) if n else ""
+    return ""
+
 
 def _cmd_tokens(cmd):
     toks = []
@@ -527,7 +559,7 @@ _WARNISH = re.compile(r"(?<!\b0 )(?<!\bno )\bwarn(?:ing)?s?\b", re.I)
 
 
 def render(exit_code, wall, ext_name, problems, tail, max_tokens, log_path,
-           log_bytes=None, log_error=None):
+           log_bytes=None, log_error=None, tally=""):
     dropped, warned = 0, 0
     if exit_code == 0 and ext_name == "generic":
         # The generic extractor keeps any line with a keyword in it, so on
@@ -566,6 +598,8 @@ def render(exit_code, wall, ext_name, problems, tail, max_tokens, log_path,
         count = "no problems"
     else:  # a failing run with nothing parsed must not read as a pass
         count = "no findings (see log tail)" if tail else "no findings"
+    if tally:
+        count += " — " + tally
     # The size of the log this report stands in for. runlite already holds
     # the whole thing in memory, so this is exact, not an estimate - the
     # only baseline in the suite that is. It tells the caller how much they
@@ -1311,6 +1345,15 @@ def _read_trace_input(path):
     return _plain(data.decode("utf-8", errors="replace")), len(data)
 
 
+def _budget(text):
+    """--max-tokens: 0 is the documented "unbounded"; a negative value ran
+    as a tiny budget, and other tools read it as unbounded - so refuse it."""
+    n = int(text)
+    if n < 0:
+        raise argparse.ArgumentTypeError("must be >= 0 (0 = unbounded)")
+    return n
+
+
 def main_trace(argv):
     parser = _Parser(
         prog="runlite trace",
@@ -1318,7 +1361,7 @@ def main_trace(argv):
         usage="runlite trace [options] [FILE]")
     parser.add_argument("path", nargs="?", default="-", metavar="FILE",
                         help="trace file, or - / omitted for stdin")
-    parser.add_argument("--max-tokens", type=int, metavar="N",
+    parser.add_argument("--max-tokens", type=_budget, metavar="N",
                         default=DEFAULT_MAX_TOKENS,
                         help="over budget: first trace full, rest one line "
                              "(default: %d, 0 = unbounded)"
@@ -1438,7 +1481,7 @@ def main(argv=None):
         prog="runlite",
         description="run a command and print a failure-focused report",
         usage="runlite [options] -- CMD [ARGS...]")
-    parser.add_argument("--max-tokens", type=int, metavar="N",
+    parser.add_argument("--max-tokens", type=_budget, metavar="N",
                         default=DEFAULT_MAX_TOKENS,
                         help="over budget: first problem full, rest one line "
                              "(default: %d, 0 = unbounded)"
@@ -1497,7 +1540,8 @@ def main(argv=None):
         # test framework itself is missing); never report less than the log.
         problems, tail = parse_generic(log)
     lines = render(proc.returncode, wall, ext.name, problems, tail,
-                   args.max_tokens, args.full_log, len(raw), log_error)
+                   args.max_tokens, args.full_log, len(raw), log_error,
+                   runner_tally(ext.name, log))
     try:  # tool logs carry symbols (✕, ●, ⎯) a cp1252 console default would eat
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except (AttributeError, ValueError):

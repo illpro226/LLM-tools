@@ -39,3 +39,14 @@ Python text-mode stdout translates `\n` to `\r\n` on Windows. Only sgrep and
 structo's `--select` path (`_relax_stdout(newline="\n")`) opt out.
 
 ## What changed
+
+Triaged 2026-10-29 (fix3-misc): **won't fix in the adapter.** Confirmed at
+the CLI: `python tools/xread/xread.py mcp/server.py --lines 1-1 | od -c`
+shows `\r\n`, so the adapter passes through what the CLI writes. Stripping
+`\r` in `server.py` would break ADR 0004's byte-identical passthrough, and it
+would also eat a real `\r` from a CRLF source file. The fix is the sgrep
+v0.7.0 one-liner (`sys.stdout.reconfigure(..., newline="\n")` at the stdout
+pin) in **xread, structo and gitbrief**. Those files were outside the fix3-misc
+scope and were being edited by parallel sessions. This issue stays open and
+re-scoped to those three CLIs. Each gets a regression test that piped output
+has no `\r\n` on Windows.

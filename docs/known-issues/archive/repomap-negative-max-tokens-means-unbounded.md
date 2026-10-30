@@ -31,3 +31,5 @@ says.
 ## What changed
 
 Nothing yet. Filed from the 2026-10-29 sgrep/repomap audit.
+
+Resolved: argparse refuses N < 0 with exit 2 (`must be >= 0 (0 = unbounded)`); suite had no recorded convention (codediff/gitbrief/structo clamp to unbounded, xread/runlite/tokq treat it as a tiny budget), so sgrep, repomap, runlite and tokq now refuse it; repomap v0.6.4

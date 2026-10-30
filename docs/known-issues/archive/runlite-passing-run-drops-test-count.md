@@ -34,3 +34,5 @@ for recognised runners.
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 audit.
+
+Resolved: the header now carries the runner tally on every exit (`(pytest) no problems — 116 passed, 1 warning [log 656 B]`) for pytest, go test, cargo and jest/vitest; runlite v0.7.6

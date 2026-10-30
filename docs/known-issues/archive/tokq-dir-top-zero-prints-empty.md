@@ -31,3 +31,5 @@ keyed on "no rows printed", not on "no files found".
 ## What changed
 
 Nothing yet. Found in the 2026-10-29 audit.
+
+Resolved: `--top` must be >= 1 (exit 2), and `(empty)` now keys on no files found; tokq v0.2.1

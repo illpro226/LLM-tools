@@ -646,6 +646,44 @@ def test_dash_n_is_accepted_as_a_no_op(capsys):
     assert code == code2 == 0 and out == out2
 
 
+@needs_rg
+def test_dash_e_sets_the_pattern_and_positionals_are_paths(capsys):
+    """grep habit: -e PATTERN was an argparse error (v0.8.1)."""
+    code, out, _ = run(["--rg", RG, "-e", "needle", TREE], capsys)
+    code2, out2, _ = run(rg_args(), capsys)
+    assert code == code2 == 0 and out == out2
+
+
+@needs_rg
+def test_dash_e_finds_a_leading_dash_pattern(tmp_path, capsys):
+    (tmp_path / "a.txt").write_text("x -foo y\n", encoding="utf-8")
+    code, out, _ = run(["--rg", RG, "-e", "-foo", str(tmp_path)], capsys)
+    assert code == 0 and "-foo" in out
+
+
+def test_leading_dash_pattern_error_names_the_fix(capsys):
+    with pytest.raises(SystemExit) as exc:
+        sgrep.main(["-foo", "."])
+    assert exc.value.code == 2
+    assert "-e PATTERN or -- PATTERN" in capsys.readouterr().err
+
+
+def test_missing_pattern_is_a_usage_error(capsys):
+    with pytest.raises(SystemExit) as exc:
+        sgrep.main([])
+    assert exc.value.code == 2
+    assert "PATTERN is required" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("n", ["-1", "-5"])
+def test_negative_max_tokens_is_refused(n, capsys):
+    """-5 used to print a one-row stub with exit 0 (v0.8.1)."""
+    with pytest.raises(SystemExit) as exc:
+        sgrep.main(["needle", ".", "--max-tokens", n])
+    assert exc.value.code == 2
+    assert "must be >= 0" in capsys.readouterr().err
+
+
 # ------------------------------------------------ v0.7.0 review fixes
 
 @pytest.mark.parametrize("toml,msg", [

@@ -20,7 +20,7 @@ import argparse
 import os
 import sys
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 # docs/decisions/0011: lint and multi-file output grow with the input.
 DEFAULT_MAX_TOKENS = 2000
 
@@ -258,7 +258,7 @@ def cmd_dir(args):
     for tokens, name in shown:
         pct = 100.0 * tokens / total if total else 0.0
         rows.append((tokens, "%5.1f%%  %s" % (pct, name)))
-    lines = _fmt_rows(rows) if rows else ["(empty)"]
+    lines = _fmt_rows(rows) if entries else ["(empty)"]
     more = len(entries) > len(shown)
     if more:
         lines.append("(+%d more paths; use --top N)" % (len(entries) - len(shown)))
@@ -282,7 +282,12 @@ def _rule_minified_name(p):
 
 def _rule_minified_content(p):
     if p["max_line"] > LONG_LINE_MAX and p["avg_line"] > LONG_LINE_AVG:
-        return "minified/bundled (max line %d chars)" % p["max_line"]
+        # Measured in bytes over the sniff window; a line that runs past it
+        # was reported as exactly 65536 "chars" for a 10 MB line.
+        if p["max_line_open"]:
+            return ("minified/bundled (max line >=%d bytes; first %d KB "
+                    "sampled)" % (p["max_line"], SAMPLE_BYTES // 1024))
+        return "minified/bundled (max line %d bytes)" % p["max_line"]
 
 def _rule_entropy(p):
     if p["size"] >= ENTROPY_MIN_SIZE:
@@ -321,14 +326,19 @@ def _lint_file(path, est, threshold):
         return tokens, ("BINARY", "binary content",
                         "do not read into context")
     lines = sample.splitlines() or [b""]
+    size = os.path.getsize(path)
+    longest = max(len(l) for l in lines)
     probe = {
         "name": os.path.basename(path),
         "ext": os.path.splitext(path)[1].lower(),
-        "size": os.path.getsize(path),
+        "size": size,
         "tokens": tokens,
         "threshold": threshold,
         "sample": sample,
-        "max_line": max(len(l) for l in lines),
+        "max_line": longest,
+        # the longest line is the last one and the sample cut it off
+        "max_line_open": (size > len(sample) and len(lines[-1]) == longest
+                          and not sample.endswith((b"\n", b"\r"))),
         "avg_line": len(sample) / len(lines),
     }
     for rule_id, pred, suggestion in RULES:
@@ -381,7 +391,7 @@ def cmd_lint(args):
             if finding:
                 findings.append((finding[0], path, path_tokens) + finding[1:])
         grand_total += path_tokens
-        if args.budget and path_tokens > args.budget:
+        if args.budget is not None and path_tokens > args.budget:
             over_budget.append((path, path_tokens))
 
     lines = []
@@ -402,11 +412,22 @@ def cmd_lint(args):
 
 # --------------------------------------------------------------------- CLI
 
+def _at_least(lo):
+    """argparse type: an int >= lo. A negative --max-tokens ran as a tiny
+    budget, `--top -1` listed everything, and `--budget 0` meant "off"."""
+    def check(text):
+        n = int(text)
+        if n < lo:
+            raise argparse.ArgumentTypeError("must be >= %d" % lo)
+        return n
+    return check
+
+
 def _add_common(parser):
     parser.add_argument("--tokenizer", choices=("auto", "tiktoken", "heuristic"),
                         default=os.environ.get("TOKQ_TOKENIZER", "auto"),
                         help="token counting method (default: auto)")
-    parser.add_argument("--max-tokens", type=int, metavar="N",
+    parser.add_argument("--max-tokens", type=_at_least(0), metavar="N",
                         default=DEFAULT_MAX_TOKENS,
                         help="cap tokq's own output at roughly N tokens "
                              "(default: %d, 0 = unbounded)"
@@ -433,7 +454,7 @@ def main(argv=None):
         parser = argparse.ArgumentParser(
             prog="tokq dir", description="token-weighted tree, heaviest first")
         parser.add_argument("path")
-        parser.add_argument("--top", type=int, metavar="N", default=40,
+        parser.add_argument("--top", type=_at_least(1), metavar="N", default=40,
                             help="show at most N paths (default 40)")
         _add_common(parser)
         return cmd_dir(parser.parse_args(argv[1:]))
@@ -446,8 +467,10 @@ def main(argv=None):
                             default=DEFAULT_THRESHOLD,
                             help="tokens above which a file is 'big' "
                                  "(default %d)" % DEFAULT_THRESHOLD)
-        parser.add_argument("--budget", type=int, metavar="N", default=0,
-                            help="exit nonzero if any PATH exceeds N tokens")
+        parser.add_argument("--budget", type=_at_least(0), metavar="N",
+                            help="exit nonzero if any PATH exceeds N tokens "
+                                 "(off unless given; 0 fails any non-empty "
+                                 "PATH)")
         _add_common(parser)
         return cmd_lint(parser.parse_args(argv[1:]))
 

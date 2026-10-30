@@ -31,7 +31,7 @@ import posixpath
 import re
 import sys
 
-__version__ = "0.6.3"
+__version__ = "0.6.4"
 
 # ADR-007: the token cap is on by default. An orientation map is read at
 # the start of a task, when context is most valuable; 3000 covers a
@@ -923,6 +923,15 @@ def _resolve_focus(root, raw):
 
 
 
+def _budget(text):
+    """--max-tokens: 0 is the documented "unbounded"; a negative value used
+    to mean unbounded too, so a typo like -1 silently lifted the cap."""
+    n = int(text)
+    if n < 0:
+        raise argparse.ArgumentTypeError("must be >= 0 (0 = unbounded)")
+    return n
+
+
 def main(argv=None):
     try:  # error text carries the same non-ASCII punctuation as output;
         # a cp1252 console default turns it into invalid UTF-8 bytes
@@ -937,7 +946,7 @@ def main(argv=None):
     parser.add_argument("--focus", metavar="PATH",
                         help="outline only this file or subtree; every other "
                              "file collapses to a one-line count")
-    parser.add_argument("--max-tokens", type=int, metavar="N",
+    parser.add_argument("--max-tokens", type=_budget, metavar="N",
                         default=DEFAULT_MAX_TOKENS,
                         help="cap output at roughly N tokens (bytes/4) "
                              "(default: %d, 0 = unbounded)"
@@ -958,7 +967,7 @@ def main(argv=None):
             order.sort(key=lambda f: 0 if _in_focus(f, focus) else 1)
         ctx = {"label": args.dir, "tree": tree,
                "order": order, "focus": focus, "n_source": len(files),
-               "n_total": total, "budget": max(0, args.max_tokens)}
+               "n_total": total, "budget": args.max_tokens}
         lines = build_output(ctx)
     except RepomapError as exc:
         print("repomap: %s" % exc, file=sys.stderr)

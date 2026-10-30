@@ -1,5 +1,12 @@
 # mcp Changelog
 
+- 2026-10-29: v0.1.3 - **Invalid envelopes are rejected.** A request with a
+  null, boolean, float or object `id`, or a missing or non-`"2.0"`
+  `jsonrpc`, was answered as valid (a null-id `tools/call` ran the tool).
+  Each now gets `-32600 invalid request` with `id: null`. **A bad `cwd` names
+  itself**: `mcp: cwd: Z:/nope/nope: not a directory` instead of a bare
+  `[WinError 267] The directory name is invalid`. Schemas are unchanged.
+  8 new tests (45 total).
 - 2026-10-29: v0.1.2 - **One bad message no longer kills the server.**
   Non-object `params`/`arguments`, a non-string tool name and a NUL byte now
   get -32602 or isError, and any other exception in a handler -32603. Argument
