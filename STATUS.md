@@ -1,6 +1,6 @@
 # STATUS — LLM-tools
 
-Last updated: 2026-10-29
+Last updated: 2026-11-21
 
 Written to be read by an agent starting cold. Keep it under a screen. Each
 tool's own `tools/<name>/STATUS.md` is the authority on that tool — this file is
@@ -28,9 +28,14 @@ the suite.
   registered anywhere yet, and whether it changes adoption is unmeasured
   (`mcp/STATUS.md`).
 - `python scripts/test_all.py` runs every suite in parallel and states the
-  result in one screen: nine tools plus `mcp/`, all passing 2026-10-29
-  (counts live in each `STATUS.md`). The long-path budget-test failure in
-  worktrees is fixed.
+  result in one screen: nine tools plus `mcp/` and `conformance/` (11 suites).
+  Run 2026-11-21: all 11 pass, 838 tests, 110s (counts live in each
+  `STATUS.md`). The long-path budget-test failure in worktrees is fixed.
+- 2026-10-30: the four JS/TS scanner copies were reconciled (regex-literal
+  handling) and `conformance/` now holds them together (ADR 0012, 25 passed
+  plus 1 expected xfail): xread v0.8.2, repomap v0.6.5, repoindex v0.1.15,
+  codediff v0.7.1. Since then only the CFS gate scripts changed (CFS-SPEC
+  updates, DEC-0015/0016); no tool code.
 - 2026-10-29 audit: five sessions filed 76 known issues and three fix waves
   (crashes/hangs/caps, wrong output, papercuts) resolved 75, archived under
   `docs/known-issues/archive/`. Each tool's CHANGELOG has its entries.
