@@ -7,7 +7,15 @@ missing one because it is trusted. This is the check that can return "no".
     python scripts/check_status.py [root] [--strict] [--path DIR ...]
 
 Default mode (CI, test suites): structure, placeholders, and committed
-staleness - code committed after the STATUS.md date is a failure.
+staleness - a code commit newer than the last commit that touched STATUS.md
+is a failure. Commits are compared, not dates: a same-day commit counts, and
+editing the date without committing STATUS.md clears nothing. The date must
+also not predate the last code commit. With no committed STATUS.md to compare
+against, the date is all that is checked, and a note says so.
+
+Code paths, first match wins: --path; a `status-paths:` line in AGENTS.md
+(outside the Commands fence); otherwise every top-level directory and file
+except docs, dot-entries and prose (*.md, LICENSE...).
 
 --strict (pre-commit hooks): also requires STATUS.md to be part of the
 current diff whenever a code path is dirty. Updating STATUS.md is part of
@@ -37,7 +45,16 @@ REQUIRED_SECTIONS = {
 }
 SECTION_ALIASES = {"broken/stale": "broken / stale"}
 
-DEFAULT_CODE_PATHS = ["src", "tests", "scripts", "ops"]
+# Not code: documentation, prose files at the root, and dot-entries (.git,
+# .claude, .github, .env.example). Everything else at the top level is watched,
+# because the layout is the stack's to choose (SPEC: contract is required,
+# code layout is not) and a fixed src/tests/scripts/ops list was blind to
+# backend/ or app/.
+NON_CODE_DIRS = {"docs", "doc"}
+NON_CODE_SUFFIXES = {".md", ".markdown", ".txt", ".rst", ".adoc"}
+NON_CODE_PREFIXES = ("license", "licence", "copying", "notice", "authors")
+STATUS_PATHS_RE = re.compile(r"^status-paths:[ \t]*(.*?)[ \t]*$",
+                             re.MULTILINE | re.IGNORECASE)
 
 
 def normalize(heading: str) -> str:
@@ -81,12 +98,84 @@ def _git(root: Path, *args: str) -> str | None:
         return None
     if out.returncode != 0:
         return None
-    return out.stdout.strip()
+    # Trailing newlines only. A full strip() ate the leading space of the first
+    # porcelain line (" M src/app.py"), so --strict read "rc/app.py" - blind to
+    # an unstaged code edit, and blind to an unstaged STATUS.md, which sorts
+    # first and became "TATUS.md".
+    return out.stdout.rstrip("\r\n")
+
+
+def is_code_entry(name: str, is_dir: bool) -> bool:
+    """Is a top-level entry code? Pure, so the rule is testable without a tree."""
+    if not name or name.startswith("."):
+        return False
+    lower = name.lower()
+    if is_dir:
+        return lower not in NON_CODE_DIRS
+    if lower.startswith(NON_CODE_PREFIXES):
+        return False
+    return Path(lower).suffix not in NON_CODE_SUFFIXES
+
+
+def declared_code_paths(root: Path) -> list[str] | None:
+    """The `status-paths:` override in AGENTS.md, or None when there is none."""
+    agents = root / "AGENTS.md"
+    if not agents.is_file():
+        return None
+    m = STATUS_PATHS_RE.search(agents.read_text(encoding="utf-8"))
+    if not m:
+        return None
+    paths = [p.strip("`'\"/") for p in re.split(r"[\s,]+", m.group(1))]
+    return [p for p in paths if p] or None
+
+
+def detected_code_paths(root: Path) -> list[str]:
+    """Top-level code entries. Tracked plus untracked-but-not-ignored files
+    when git can say, so build output and node_modules stay out; the
+    directory listing otherwise."""
+    listed = _git(root, "ls-files", "--cached", "--others", "--exclude-standard")
+    found: dict[str, bool] = {}
+    if listed:
+        for line in listed.splitlines():
+            line = line.strip().strip('"')
+            if not line:
+                continue
+            head, sep, _ = line.partition("/")
+            found[head] = found.get(head, False) or bool(sep)
+    else:
+        for entry in root.iterdir():
+            found[entry.name] = entry.is_dir()
+    return sorted(n for n, is_dir in found.items() if is_code_entry(n, is_dir))
+
+
+def code_paths(root: Path, override: list[str] | None = None) -> list[str]:
+    """--path, else AGENTS.md's status-paths, else detection."""
+    if override:
+        return list(override)
+    return declared_code_paths(root) or detected_code_paths(root)
+
+
+def last_status_commit(root: Path) -> str | None:
+    """The newest commit that touched STATUS.md, or None if there is none."""
+    if _git(root, "rev-parse", "--git-dir") is None:
+        return None
+    return _git(root, "log", "-1", "--format=%H", "--", "STATUS.md") or None
+
+
+def code_commits_since(root: Path, sha: str, paths: list[str]) -> list[str] | None:
+    """'<short sha> <subject>' per code commit after sha, newest first, or
+    None if git cannot say."""
+    if not paths:
+        return []
+    out = _git(root, "log", "--format=%h %s", f"{sha}..HEAD", "--", *paths)
+    if out is None:
+        return None
+    return [line for line in out.splitlines() if line.strip()]
 
 
 def last_code_commit_date(root: Path, paths: list[str]) -> _dt.date | None:
     """Date of the newest commit touching a code path, or None if unknowable."""
-    if _git(root, "rev-parse", "--git-dir") is None:
+    if not paths or _git(root, "rev-parse", "--git-dir") is None:
         return None
     stamp = _git(root, "log", "-1", "--format=%cs", "--", *paths)
     if not stamp:
@@ -98,11 +187,17 @@ def last_code_commit_date(root: Path, paths: list[str]) -> _dt.date | None:
 
 
 def dirty_paths(root: Path) -> list[str] | None:
-    """Repo-relative paths with uncommitted changes, or None if unknowable."""
+    """Paths under root with uncommitted changes, relative to root, or None if
+    unknowable.
+
+    Porcelain paths are relative to the repository, not to root. For a project
+    nested in a larger repo they matched none of its code paths and not its
+    STATUS.md, so they are re-rooted here and anything outside is dropped."""
     if _git(root, "rev-parse", "--git-dir") is None:
         return None
+    prefix = _git(root, "rev-parse", "--show-prefix")
     porcelain = _git(root, "status", "--porcelain")
-    if porcelain is None:
+    if prefix is None or porcelain is None:
         return None
     out = []
     for line in porcelain.splitlines():
@@ -111,13 +206,22 @@ def dirty_paths(root: Path) -> list[str] | None:
         path = line[3:]
         if " -> " in path:  # rename: the destination is what changed
             path = path.split(" -> ", 1)[1]
-        out.append(path.strip().strip('"'))
+        path = path.strip().strip('"')
+        if path.startswith(prefix):
+            out.append(path[len(prefix):])
     return out
 
 
-def check(root: Path, code_paths: list[str], strict: bool = False) -> list[str]:
-    """Return one line per finding. Empty list means the file is honest."""
+def check(root: Path, paths: list[str] | None = None, strict: bool = False,
+          notes: list[str] | None = None) -> list[str]:
+    """Return one line per finding. Empty list means the file is honest.
+
+    `paths` None resolves them: AGENTS.md's status-paths, else detection.
+    `notes` collects lines that are not failures, such as a weaker check."""
     findings: list[str] = []
+    if notes is None:
+        notes = []
+    watched = code_paths(root, paths)
     status = root / "STATUS.md"
     if not status.is_file():
         return ["STATUS.md is missing"]
@@ -150,12 +254,29 @@ def check(root: Path, code_paths: list[str], strict: bool = False) -> list[str]:
     if status_date > _dt.date.today():
         findings.append(f"STATUS.md is dated in the future: {status_date.isoformat()}")
 
-    last_change = last_code_commit_date(root, code_paths)
-    if is_stale(status_date, last_change):
+    shown = ", ".join(watched) or "none found"
+    status_sha = last_status_commit(root)
+    newer = code_commits_since(root, status_sha, watched) if status_sha else None
+    if newer:
         findings.append(
-            f"STATUS.md is stale: last updated {status_date.isoformat()}, "
-            f"but code changed {last_change.isoformat()} "
-            f"(paths: {', '.join(code_paths)})"
+            f"STATUS.md is stale: {len(newer)} code commit(s) since STATUS.md "
+            f"was last committed ({status_sha[:7]}), newest: {newer[0]} "
+            f"(paths: {shown})"
+        )
+    else:
+        # The date is checked too: commits alone passed a STATUS.md committed
+        # after the code with its `Last updated` never moved (LLM-tools,
+        # 2026-11-21). With no commit to compare, it is all there is.
+        last_change = last_code_commit_date(root, watched)
+        if is_stale(status_date, last_change):
+            findings.append(
+                f"STATUS.md is stale: last updated {status_date.isoformat()}, "
+                f"but code changed {last_change.isoformat()} (paths: {shown})"
+            )
+    if newer is None:
+        notes.append(
+            "note: no committed STATUS.md to compare against - staleness was "
+            "checked by date only, which misses same-day commits"
         )
 
     if strict:
@@ -163,7 +284,7 @@ def check(root: Path, code_paths: list[str], strict: bool = False) -> list[str]:
         if dirty is not None:
             code_dirty = [
                 p for p in dirty
-                if any(p == c or p.startswith(c + "/") for c in code_paths)
+                if any(p == c or p.startswith(c + "/") for c in watched)
             ]
             if code_dirty and "STATUS.md" not in dirty:
                 findings.append(
@@ -180,13 +301,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--strict", action="store_true",
                     help="also require STATUS.md in the diff when code is dirty")
     ap.add_argument("--path", action="append", dest="paths", metavar="DIR",
-                    help="code path to watch, repeatable (default: %s)"
-                         % " ".join(DEFAULT_CODE_PATHS))
+                    help="code path to watch, repeatable (default: AGENTS.md "
+                         "'status-paths:', else every top-level code entry)")
     args = ap.parse_args(argv)
 
     root = args.root.resolve()
-    paths = args.paths or DEFAULT_CODE_PATHS
-    findings = check(root, paths, strict=args.strict)
+    notes: list[str] = []
+    findings = check(root, args.paths, strict=args.strict, notes=notes)
+    for note in notes:
+        print(note)
 
     if findings:
         print("FAIL - STATUS.md:", *findings, sep="\n  ", file=sys.stderr)

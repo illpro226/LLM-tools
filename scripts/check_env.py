@@ -9,14 +9,18 @@ tax the root file exists to remove. This is the check that can return "no".
 
 Checks, in order:
   1. AGENTS.md has a non-empty '## Environment' section with no placeholders.
-  2. Every executable named in the Commands block resolves on PATH.
-  3. Every repo-relative path operand in those commands exists.
+  2. No command in the Commands block holds a `<blank>` to fill in.
+  3. Every executable named in the Commands block resolves on PATH.
+  4. Every repo-relative path operand in those commands exists.
+  5. A project tool (`cargo test`, `npm test`) finds its manifest where it runs.
 
 Stdlib only. Exit 0 clean, 1 on any finding.
 """
 from __future__ import annotations
 
 import argparse
+import os
+import posixpath
 import re
 import shutil
 import sys
@@ -40,6 +44,38 @@ SHELL_BUILTINS = {
 
 # Segment separators. Each segment runs its own program and is checked.
 SEGMENT_RE = re.compile(r"&&|\|\||;|\|")
+
+# A shell word: quoted runs and bare characters up to whitespace. Quotes are
+# removed afterwards, so `"scripts/my tool.py"` is one operand, not two.
+WORD_RE = re.compile(r"""(?:"[^"]*"|'[^']*'|\S)+""")
+
+# `cargo run -- <file.ans>` is a blank for the reader to fill, so the command
+# cannot be pasted as written. A name must sit directly inside the brackets:
+# `< in.txt`, `2>&1`, `<<EOF` and `<(sort a)` are shell, not blanks.
+BLANK_RE = re.compile(r"<[A-Za-z_][^<>\s]*>")
+
+# Tools that refuse to run a project they cannot find, and the subcommands that
+# certainly need one. Each tool looks for its manifest where it runs and then in
+# every parent, so that is where this looks. `cargo new`, `npm init` and the like
+# make or fetch things and run anywhere; a subcommand not listed is skipped,
+# not guessed at. Found when a kickoff listed five cargo commands and no
+# Cargo.toml existed, and the gate passed all five.
+NEEDS_MANIFEST = {
+    "cargo": ("Cargo.toml", {
+        "build", "b", "check", "c", "run", "r", "test", "t", "bench", "doc",
+        "d", "clippy", "fmt", "fetch", "update", "tree", "clean", "fix",
+        "add", "remove", "package", "publish", "metadata",
+    }),
+    "npm": ("package.json", {
+        "test", "t", "tst", "run", "run-script", "start", "stop", "restart", "ci",
+    }),
+    "pnpm": ("package.json", {"test", "t", "run", "start"}),
+    "yarn": ("package.json", {"test", "run", "start"}),
+}
+
+# Flags that point the tool at a project somewhere else. Where that is, the
+# tool says, not the directory the command runs in.
+ELSEWHERE_FLAGS = {"--manifest-path", "--prefix", "--cwd", "--dir", "-C"}
 
 
 def heading_key(heading: str) -> str:
@@ -92,15 +128,45 @@ def command_lines(body: str) -> list[tuple[str, str]]:
     return out
 
 
-def executable(command: str) -> str | None:
-    """The program a command segment invokes, or None if there isn't one.
+def segments(command: str) -> list[str]:
+    """The command split at `&&`, `||`, `;` and `|` - outside quotes only.
 
-    Leading VAR=value assignments are environment, not the program."""
-    for token in command.split():
-        if "=" in token.split("/")[0]:
-            continue
-        return token
-    return None
+    `python -c "import a; a.run()"` runs one program. Splitting inside the
+    quotes invented a second one called `a.run()"` and failed it for not
+    being on PATH."""
+    out: list[str] = []
+    start, quote, i = 0, None, 0
+    while i < len(command):
+        c = command[i]
+        if quote:
+            if c == quote:
+                quote = None
+        elif c in "'\"":
+            quote = c
+        else:
+            m = SEGMENT_RE.match(command, i)
+            if m:
+                out.append(command[start:i])
+                i = start = m.end()
+                continue
+        i += 1
+    out.append(command[start:])
+    return out
+
+
+def words(segment: str) -> list[str]:
+    """Shell words with their quotes removed, leading VAR=value dropped -
+    that is environment, not the program."""
+    out = [re.sub("[\"']", "", w) for w in WORD_RE.findall(segment)]
+    while out and "=" in out[0].split("/")[0]:
+        out.pop(0)
+    return out
+
+
+def executable(command: str) -> str | None:
+    """The program a command segment invokes, or None if there isn't one."""
+    found = words(command)
+    return found[0] if found else None
 
 
 def programs(command: str) -> list[str]:
@@ -109,7 +175,7 @@ def programs(command: str) -> list[str]:
     A command is commonly a chain - `cd backend && npm install && npm test`.
     Checking only the first token would check `cd` and miss `npm` entirely."""
     out = []
-    for segment in SEGMENT_RE.split(command):
+    for segment in segments(command):
         exe = executable(segment)
         if exe is None or exe in SHELL_BUILTINS:
             continue
@@ -117,16 +183,76 @@ def programs(command: str) -> list[str]:
     return out
 
 
+def names_a_path(token: str) -> bool:
+    """Does this word name a file in the repo? Flags, globs, package specs
+    (`./...`, `src/**`, `@scope/pkg`), URLs and paths through a variable or
+    `~` carry a slash too, and none of them is a lookup here."""
+    if token.startswith(("-", "@", "~")) or "=" in token or "*" in token:
+        return False
+    if "://" in token or "$" in token:
+        return False
+    return "/" in token and not token.endswith("...")
+
+
+def located_segments(command: str) -> list[tuple[str | None, list[str]]]:
+    """(directory, words) for each segment, the directory relative to the root
+    and followed past `cd`: after `cd backend`, the next segment runs in
+    backend. Once a `cd` goes where this cannot follow - `cd $DIR`, `cd -`, an
+    absolute path - the directory is None; a guess would be a false finding."""
+    out: list[tuple[str | None, list[str]]] = []
+    base: str | None = ""
+    for segment in segments(command):
+        found = words(segment)
+        if found[:1] == ["cd"]:
+            target = found[1] if len(found) > 1 else ""
+            if (base is None or not target or ":" in target
+                    or target.startswith(("$", "~", "-", "/", "\\"))):
+                base = None
+            else:
+                base = posixpath.normpath(posixpath.join(base, target))
+            continue
+        out.append((base, found))
+    return out
+
+
 def path_operands(command: str) -> list[str]:
-    """Operands that name a file in this repo. Flags, globs and package specs
-    (`./...`, `src/**`) are deliberately excluded - they are not lookups."""
-    out = []
-    for token in command.split()[1:]:
-        if token.startswith("-") or "=" in token or "*" in token:
+    """Repo paths the command names, resolved where it runs them: after
+    `cd backend`, `tests/unit` means backend/tests/unit.
+
+    A program given as a path (`./scripts/test.sh`) is included. It is a file
+    that must exist where the command runs it, not a name to find on PATH."""
+    out: list[str] = []
+    for base, found in located_segments(command):
+        if base is None:
             continue
-        if "/" not in token or token.endswith("..."):
+        out.extend(posixpath.join(base, t) for t in found if names_a_path(t))
+    return out
+
+
+def blanks(command: str) -> list[str]:
+    """Every `<blank>` the reader would have to fill before running it."""
+    return BLANK_RE.findall(command)
+
+
+def missing_manifests(root: Path, command: str) -> list[tuple[str, str, str]]:
+    """(call, manifest, directory) for each segment that runs a project tool
+    with no manifest where it runs or above - `('cargo test', 'Cargo.toml',
+    '.')`. Such a command was written before the project existed, and every
+    agent that trusts it pays a failed call to find that out."""
+    out: list[tuple[str, str, str]] = []
+    for base, found in located_segments(command):
+        if base is None or not found or found[0] not in NEEDS_MANIFEST:
             continue
-        out.append(token)
+        manifest, needing = NEEDS_MANIFEST[found[0]]
+        args = found[1:]
+        if any(a.split("=", 1)[0] in ELSEWHERE_FLAGS for a in args):
+            continue
+        sub = next((a for a in args if not a.startswith(("-", "+"))), None)
+        if sub not in needing:
+            continue
+        here = Path(os.path.normpath(root / base))
+        if not any((d / manifest).is_file() for d in (here, *here.parents)):
+            out.append((f"{found[0]} {sub}", manifest, base or "."))
     return out
 
 
@@ -160,11 +286,19 @@ def check(root: Path, which=shutil.which) -> list[str]:
                 )
 
     for label, command in command_lines(body):
+        for blank in blanks(command):
+            findings.append(
+                f"command '{label}' has a {blank} to fill in - a command must "
+                f"run as written; keep a runnable form here and describe the "
+                f"parameterised one in prose: {command}"
+            )
         found = programs(command)
         if not found:
             findings.append(f"command '{label}' names no program: {command}")
             continue
         for exe in found:
+            if "/" in exe:
+                continue  # a path, checked below where the command runs it
             if which(exe) is None:
                 findings.append(
                     f"command '{label}' needs '{exe}', which is not on PATH: {command}"
@@ -174,6 +308,12 @@ def check(root: Path, which=shutil.which) -> list[str]:
                 findings.append(
                     f"command '{label}' points at a path that does not exist: {operand}"
                 )
+        for call, manifest, where in missing_manifests(root, command):
+            findings.append(
+                f"command '{label}' runs '{call}' with no {manifest} in "
+                f"'{where}' or any parent - it cannot run until that project "
+                f"exists: {command}"
+            )
     return findings
 
 
