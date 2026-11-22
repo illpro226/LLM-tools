@@ -53,6 +53,13 @@ SECTION_ALIASES = {"broken/stale": "broken / stale"}
 NON_CODE_DIRS = {"docs", "doc"}
 NON_CODE_SUFFIXES = {".md", ".markdown", ".txt", ".rst", ".adoc"}
 NON_CODE_PREFIXES = ("license", "licence", "copying", "notice", "authors")
+# The project's own copies of the CFS gates. Updating them changes no project
+# behaviour, so a commit that touches only these is not a reason for STATUS.md
+# to change - the 2026-11-21 rollout made every updated project read stale.
+# A commit touching these and real code still counts, through the code. In a
+# tool repo the gates under template/ are the product and stay watched.
+GATE_FILES = ("scripts/check_status.py", "scripts/check_env.py")
+GATE_EXCLUDES = [f":(exclude){g}" for g in GATE_FILES]
 STATUS_PATHS_RE = re.compile(r"^status-paths:[ \t]*(.*?)[ \t]*$",
                              re.MULTILINE | re.IGNORECASE)
 
@@ -167,7 +174,8 @@ def code_commits_since(root: Path, sha: str, paths: list[str]) -> list[str] | No
     None if git cannot say."""
     if not paths:
         return []
-    out = _git(root, "log", "--format=%h %s", f"{sha}..HEAD", "--", *paths)
+    out = _git(root, "log", "--format=%h %s", f"{sha}..HEAD", "--",
+               *paths, *GATE_EXCLUDES)
     if out is None:
         return None
     return [line for line in out.splitlines() if line.strip()]
@@ -177,7 +185,7 @@ def last_code_commit_date(root: Path, paths: list[str]) -> _dt.date | None:
     """Date of the newest commit touching a code path, or None if unknowable."""
     if not paths or _git(root, "rev-parse", "--git-dir") is None:
         return None
-    stamp = _git(root, "log", "-1", "--format=%cs", "--", *paths)
+    stamp = _git(root, "log", "-1", "--format=%cs", "--", *paths, *GATE_EXCLUDES)
     if not stamp:
         return None
     try:
@@ -284,7 +292,8 @@ def check(root: Path, paths: list[str] | None = None, strict: bool = False,
         if dirty is not None:
             code_dirty = [
                 p for p in dirty
-                if any(p == c or p.startswith(c + "/") for c in watched)
+                if p not in GATE_FILES
+                and any(p == c or p.startswith(c + "/") for c in watched)
             ]
             if code_dirty and "STATUS.md" not in dirty:
                 findings.append(
