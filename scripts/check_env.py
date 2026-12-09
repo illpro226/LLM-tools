@@ -13,6 +13,10 @@ Checks, in order:
   3. Every executable named in the Commands block resolves on PATH.
   4. Every repo-relative path operand in those commands exists.
   5. A project tool (`cargo test`, `npm test`) finds its manifest where it runs.
+  6. A command run through a wrapper that moves it to another environment -
+     today only `wsl -d DISTRO -- bash -lc "..."` - finds every tool the quoted
+     script names *inside* that environment. PATH here says nothing about it:
+     `wsl` resolving does not mean `cargo` exists in the distro.
 
 --require LABEL (repeatable) also fails when that label's line in the Commands
 block is missing, TODO or '(none...)'. Without it those honest-absence values
@@ -28,6 +32,7 @@ import os
 import posixpath
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -290,9 +295,45 @@ def missing_manifests(root: Path, command: str) -> list[tuple[str, str, str]]:
     return out
 
 
-def check(root: Path, which=shutil.which, require=()) -> list[str]:
+# A wrapper runs its quoted script somewhere else, so resolving the wrapper on
+# PATH proves nothing about the tools inside it. Each entry is
+# (name, pattern, probe): the pattern captures (context, script) from the whole
+# command, the probe asks "is this tool there?" in that context. Another wrapper
+# (`docker exec`, `ssh host`) is one more entry and one more probe, not a rewrite.
+WSL_RE = re.compile(r"""^wsl\s+(?:-d\s+(\S+)\s+)?--\s+bash\s+-lc\s+"(.*)"\s*$""")
+
+
+def wsl_has(distro: str | None, tool: str) -> bool:
+    """Is `tool` on the login-shell PATH inside WSL (with cargo's env sourced)?
+    Any failure to ask, including a hang, counts as 'not there'."""
+    cmd = ["wsl"] + (["-d", distro] if distro else []) + [
+        "--", "bash", "-lc", f". ~/.cargo/env 2>/dev/null; command -v {tool}"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0
+
+
+WRAPPERS = (("wsl", WSL_RE, wsl_has),)
+
+
+def wrapped_tools(command: str) -> tuple[str, str | None, list[str]] | None:
+    """(wrapper, context, tools) for a command a known wrapper runs elsewhere,
+    else None. Tools are the programs the quoted script runs, builtins and
+    paths excluded."""
+    for name, pattern, _probe in WRAPPERS:
+        m = pattern.match(command)
+        if m:
+            return name, m.group(1), [
+                p for p in programs(m.group(2)) if "/" not in p]
+    return None
+
+
+def check(root: Path, which=shutil.which, require=(), in_wsl=wsl_has) -> list[str]:
     """Return one line per finding. `which` is injected so the rule is
     testable without depending on what happens to be installed."""
+    probes = {"wsl": in_wsl}  # the injected probe, so tests never call real wsl
     findings: list[str] = []
     agents = root / "AGENTS.md"
     if not agents.is_file():
@@ -338,6 +379,19 @@ def check(root: Path, which=shutil.which, require=()) -> list[str]:
                 findings.append(
                     f"command '{label}' needs '{exe}', which is not on PATH: {command}"
                 )
+        inside = wrapped_tools(command)
+        # Only when the wrapper itself resolves: a missing one is already
+        # reported above, and asking it would just say the same thing twice.
+        if inside is not None and which(found[0]) is not None:
+            wrapper, context, tools = inside
+            for tool in tools:
+                if not probes[wrapper](context, tool):
+                    where = f" distro {context}" if context else ""
+                    findings.append(
+                        f"command '{label}' needs '{tool}' inside "
+                        f"{wrapper.upper()}{where}, and it is not there: "
+                        f"{command}"
+                    )
         for operand in path_operands(command):
             if not (root / operand).exists():
                 findings.append(
