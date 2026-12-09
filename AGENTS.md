@@ -31,20 +31,14 @@ status: python scripts/check_status.py .
 env:    python scripts/check_env.py .
 ```
 
-`test_all.py` runs all nine suites plus `mcp/` and `conformance/` (code copied
-between tools must agree, `docs/decisions/0012`; `--archived` adds rq/testmap). One tool:
-`cd tools/<name>` then `python -m pytest`; archived ones from `archive/<name>/`. `--help`
-carries the current flags, so they are not restated anywhere.
+One suite, `--archived`, `conformance/`: `docs/reference/REF-test-suite.md`.
 
 ## Environment — what a cold agent would otherwise have to discover
 
 - Toolchain: `python` and `git`. `rg` is needed at runtime by `sgrep` only.
 - All tools are stdlib-only Python, single-file except `repoindex` (a package).
-- Five environment variables exist and none is a secret: three toggles
-  (`SGREP_RG`, `GITBRIEF_NO_CEILING`, `CODEDIFF_NO_CEILING`) and codediff's
-  repoindex locators (`CODEDIFF_REPOINDEX`, `CODEDIFF_REPOINDEX_BIN`) — see
-  `docs/reference/REF-tool-gotchas.md`. **Nothing loads a `.env`** and
-  there is deliberately no `.env.example` — see `docs/decisions/0010`.
+- Five env vars, none secret; **nothing loads a `.env`**, so deliberately no
+  `.env.example` (`docs/decisions/0010`). List: `REF-tool-gotchas.md`.
 - The tools are on PATH via shims in `bin/` — `.cmd` for cmd/PowerShell,
   extensionless `sh` for Git Bash/WSL (new shells only). If a name is not
   recognised, run `python tools/<name>/<name>.py` from this repo.
