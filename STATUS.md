@@ -1,6 +1,6 @@
 # STATUS — LLM-tools
 
-Last updated: 2026-11-21
+Last updated: 2026-12-09
 
 Written to be read by an agent starting cold. Keep it under a screen. Each
 tool's own `tools/<name>/STATUS.md` is the authority on that tool — this file is
@@ -70,18 +70,19 @@ the suite.
 - **`CLAUDE.md` had been duplicating `AGENTS.md` and `INVARIANTS.md` for
   weeks.** Its "Suite-wide conventions" section restated rules that
   `INVARIANTS.md` already held as the authority — two copies of a rule, one of
-  them loaded every turn. Removed rather than merged.
+  them loaded every turn. Removed rather than merged. ISS-0001.
 - **`--sweep` in CFS-SPEC reported this repo as already migrated** because
   `AGENTS.md` had a routing table. It did not have the gates, and the 98-line
   `CLAUDE.md` was still being loaded. Fixed upstream in CFS-SPEC DEC-0011; the
-  half-adoption is what this commit closes.
+  half-adoption is what this commit closes. ISS-0002.
+
+## Next
+
 - `START.md` is historical. It describes what each tool was originally for, not
   what it does now, and carries its own banner saying so. Nobody has decided
   whether it should be archived.
 - `doc/` still exists as a compatibility alias for `docs/`. Nothing has been
   moved out of it and nothing has decided when it goes away.
-
-## Next
 
 - `docs/known-issues/guard-denials-cost-a-round-trip.md` was re-measured
   2026-10-28 (`scripts/token_audit.py --since 2026-10-10`): re-issues per
