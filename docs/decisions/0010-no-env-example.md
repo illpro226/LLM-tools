@@ -58,3 +58,21 @@ behaviour they change, which is where someone looking for them will be.
   `.env.example` with `TOCH_` placeholders lands with it.
 - Raised upstream as CFS-SPEC DEC-0012: the audit infers "reads the environment"
   from `os.environ` calls, which cannot distinguish a secret from a toggle.
+
+## Alternatives rejected
+
+- **An empty or all-comment `.env.example`.** Documents an environment nothing
+  assembles; the three toggles are already documented where their behaviour is.
+- **A `.env.example` listing the three toggles.** Nothing loads a `.env`, so the
+  file would be read by no one and drift from `REF-tool-gotchas.md`.
+- **Leave the finding open and unexplained.** What this record did until
+  CFS-SPEC DEC-0029.
+
+## Waiver (added 2026-12-09)
+
+CFS-SPEC DEC-0029 lets a project's own decision record waive one named finding.
+This record waives exactly the missing `.env.example` finding. The audit now
+prints it as `WAIVED (DEC-0010)` instead of counting it. Delete the
+line below when a tool grows a real secret (see Consequences).
+
+CFS-Waive: env-example
