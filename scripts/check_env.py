@@ -5,7 +5,7 @@ The Commands block is the first thing a cold agent trusts, and a command whose
 tool is not installed costs a failed call plus a discovery detour - exactly the
 tax the root file exists to remove. This is the check that can return "no".
 
-    python scripts/check_env.py [root]
+    python scripts/check_env.py [root] [--require LABEL ...]
 
 Checks, in order:
   1. AGENTS.md has a non-empty '## Environment' section with no placeholders.
@@ -13,6 +13,11 @@ Checks, in order:
   3. Every executable named in the Commands block resolves on PATH.
   4. Every repo-relative path operand in those commands exists.
   5. A project tool (`cargo test`, `npm test`) finds its manifest where it runs.
+
+--require LABEL (repeatable) also fails when that label's line in the Commands
+block is missing, TODO or '(none...)'. Without it those honest-absence values
+are skipped, so a fresh scaffold passes. Once code exists, `--require test` is
+the done gate: a project whose test command is still TODO is not done.
 
 Stdlib only. Exit 0 clean, 1 on any finding.
 """
@@ -125,6 +130,35 @@ def command_lines(body: str) -> list[tuple[str, str]]:
         m = COMMAND_RE.match(line)
         if m and not m.group(2).startswith(NOT_A_COMMAND):
             out.append((m.group(1), m.group(2)))
+    return out
+
+
+def required_findings(body: str, required: list[str]) -> list[str]:
+    """One finding per required label whose Commands-block line is missing,
+    TODO or '(none...)'. Absent and honestly-absent both fail: the caller
+    asked for a command that runs, and neither is one."""
+    declared: dict[str, str] = {}
+    fenced = False
+    for line in body.splitlines():
+        if FENCE_RE.match(line):
+            fenced = not fenced
+        elif fenced:
+            m = COMMAND_RE.match(line)
+            if m:
+                declared.setdefault(m.group(1), m.group(2))
+    out: list[str] = []
+    for label in required:
+        value = declared.get(label)
+        if value is None:
+            out.append(
+                f"required command '{label}' is missing from the Commands "
+                f"block - add a line '{label}: <command that runs as written>'"
+            )
+        elif value.startswith(NOT_A_COMMAND):
+            out.append(
+                f"required command '{label}' is still '{value}' - replace it "
+                f"with the command that runs it, as written"
+            )
     return out
 
 
@@ -256,7 +290,7 @@ def missing_manifests(root: Path, command: str) -> list[tuple[str, str, str]]:
     return out
 
 
-def check(root: Path, which=shutil.which) -> list[str]:
+def check(root: Path, which=shutil.which, require=()) -> list[str]:
     """Return one line per finding. `which` is injected so the rule is
     testable without depending on what happens to be installed."""
     findings: list[str] = []
@@ -265,6 +299,7 @@ def check(root: Path, which=shutil.which) -> list[str]:
         return ["AGENTS.md is missing"]
 
     body = agents.read_text(encoding="utf-8")
+    findings.extend(required_findings(body, list(require)))
 
     block = environment_block(body)
     if block is None:
@@ -320,10 +355,13 @@ def check(root: Path, which=shutil.which) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Check AGENTS.md against this machine.")
     ap.add_argument("root", nargs="?", default=".", type=Path)
+    ap.add_argument("--require", action="append", default=[], metavar="LABEL",
+                    help="fail if this Commands-block label is missing, TODO "
+                         "or (none...); repeatable, e.g. --require test")
     args = ap.parse_args(argv)
 
     root = args.root.resolve()
-    findings = check(root)
+    findings = check(root, require=args.require)
     if findings:
         print("FAIL - AGENTS.md does not match this environment:",
               *findings, sep="\n  ", file=sys.stderr)

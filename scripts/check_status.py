@@ -88,6 +88,70 @@ def sections(body: str) -> dict[str, list[str]]:
     return found
 
 
+# Directory spellings for the issue kind (the kind is the rule, not the name),
+# and the two file spellings: ISS-0007-x.md and the unprefixed 0007-x.md.
+ISSUE_DIRS = ("issue", "issues", "known-issues", "known_issues", "bugs")
+ISSUE_FILE_RE = re.compile(r"^(?:ISS-)?(\d{4})(?:-.*)?\.md$")
+ISSUE_REF_RE = re.compile(r"\bISS-(\d{4})\b")
+BULLET_RE = re.compile(r"^[-*+]\s+(.*)$")
+# An explicit "nothing known" bullet is a claim, not an unrecorded problem.
+NOTHING_RE = re.compile(r"^\W*(nothing|none|no known|no open|no issues)\b", re.IGNORECASE)
+
+
+def issue_numbers(root: Path) -> set[int]:
+    """Numbers of every issue record the project has, under any spelling."""
+    found: set[int] = set()
+    for alias in ISSUE_DIRS:
+        d = root / "docs" / alias
+        if d.is_dir():
+            for f in d.iterdir():
+                m = ISSUE_FILE_RE.match(f.name)
+                if f.is_file() and m:
+                    found.add(int(m.group(1)))
+    return found
+
+
+def broken_bullets(body: str) -> list[tuple[int, str]]:
+    """(line number, text) of each top-level bullet in `Broken / stale`; the
+    text includes its indented continuation lines."""
+    out: list[tuple[int, str]] = []
+    in_section = False
+    for n, line in enumerate(body.splitlines(), 1):
+        h = HEADING_RE.match(line)
+        if h:
+            in_section = normalize(h.group(1)) == "broken / stale"
+            continue
+        if not in_section:
+            continue
+        m = BULLET_RE.match(line)
+        if m:
+            out.append((n, m.group(1)))
+        elif out and line[:1].isspace() and line.strip():
+            out[-1] = (out[-1][0], out[-1][1] + " " + line.strip())
+    return out
+
+
+def broken_findings(root: Path, body: str) -> list[str]:
+    """Every problem STATUS.md reports must have an issue record, so it gets a
+    cause and a closure instead of living only in a bullet (DEC-0028)."""
+    have = issue_numbers(root)
+    out: list[str] = []
+    for n, text in broken_bullets(body):
+        refs = ISSUE_REF_RE.findall(text)
+        if not refs:
+            if not NOTHING_RE.match(text):
+                out.append(
+                    f"STATUS.md:{n} 'Broken / stale' bullet cites no issue record - "
+                    f"file docs/issue/ISS-NNNN-*.md (what broke / why / what "
+                    f"changed) and cite it as ISS-NNNN, or say 'nothing known'")
+            continue
+        for ref in refs:
+            if int(ref) not in have:
+                out.append(
+                    f"STATUS.md:{n} cites ISS-{ref}, which has no file in docs/issue/")
+    return out
+
+
 def is_stale(status_date: _dt.date, last_code_change: _dt.date | None) -> bool:
     """Pure decision, kept free of git so it can be tested directly."""
     if last_code_change is None:
@@ -99,11 +163,14 @@ def _git(root: Path, *args: str) -> str | None:
     try:
         out = subprocess.run(
             ["git", "-C", str(root), *args],
+            # utf-8 explicitly: the console code page (cp1252) cannot decode a
+            # UTF-8 byte in STATUS.md, which left stdout None and crashed --all.
             capture_output=True, text=True, check=False,
+            encoding="utf-8", errors="replace",
         )
     except (OSError, ValueError):
         return None
-    if out.returncode != 0:
+    if out.returncode != 0 or out.stdout is None:
         return None
     # Trailing newlines only. A full strip() ate the leading space of the first
     # porcelain line (" M src/app.py"), so --strict read "rc/app.py" - blind to
@@ -247,6 +314,8 @@ def check(root: Path, paths: list[str] | None = None, strict: bool = False,
             findings.append(
                 f"STATUS.md section '{name}' is empty - say so explicitly ({question})"
             )
+
+    findings.extend(broken_findings(root, body))
 
     date_match = DATE_RE.search(body)
     if not date_match:
