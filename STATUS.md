@@ -29,7 +29,8 @@ the suite.
   (`mcp/STATUS.md`).
 - `python scripts/test_all.py` runs every suite in parallel and states the
   result in one screen: nine tools, `mcp/`, `conformance/` and the guard hook
-  (12 suites; counts live in each `STATUS.md`).
+  (12 suites; counts live in each `STATUS.md`). Run 2026-12-22: all pass, 41s
+  (structo's two memory tests are most of it).
 - **2026-12-22 review:** `hooks/llm-tools-guard.py` had missed the 2026-10-28
   grep `-c`/`-l`/`-L`/`-q` allowance, which went only to the installed copy;
   it is back, and the hook's cases now run in `test_all.py`. structo reads
