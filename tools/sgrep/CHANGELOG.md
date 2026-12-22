@@ -1,5 +1,9 @@
 # sgrep Changelog
 
+- 2026-12-22: v0.8.2 — **`-c` was an argparse error**; `-c`/`--count` now mean
+  `--counts-only` (known-issue sgrep-rejects-dash-c-count-flag).
+  2 new tests (69 total).
+
 - 2026-10-29: v0.8.1 — **`-e PATTERN` was an argparse error**, and it is
   the grep/rg reflex for a pattern that starts with `-`. `-e/--regexp`
   now sets the pattern (repeatable, any match), and every positional is then

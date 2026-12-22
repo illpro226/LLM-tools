@@ -27,7 +27,7 @@ import re
 import subprocess
 import sys
 
-__version__ = "0.5.0"
+__version__ = "0.5.1"
 
 # ADR-006: the token cap is on by default. `hunks` on a large working diff
 # is exactly the call that floods a context window, and it is never the
@@ -335,15 +335,28 @@ def _head_exists():
                 ok_codes=(0, 1)).strip() != ""
 
 
+def _side_path(text):
+    """The path in a `--- a/P` / `+++ b/P` header, side prefix dropped. A
+    name git C-quotes (`"b/q\\"x.py"`) stays quoted, as in the status table."""
+    if text.startswith('"'):
+        return '"' + text[3:]
+    return text.split("\t")[0][2:]
+
+
 def _header_path(line):
     """The path in `diff --git a/P b/P`, or None.
 
     With --no-renames both halves name the same path, so the split is
     unambiguous even when P contains spaces: the line is `a/` + P + ` b/`
-    + P. A C-quoted header (tab, quote, backslash in P) returns None and
-    the `---`/`+++` lines decide, as before.
+    + P. A C-quoted header (tab, quote, backslash in P) splits the same
+    way and keeps its quotes; an empty or binary file has no other line
+    naming it.
     """
     rest = line[len("diff --git "):]
+    if rest.startswith('"a/'):  # `"a/P" "b/P"`
+        half = (len(rest) - 1) // 2
+        path = _side_path(rest[:half])
+        return path if rest[half:] == ' "b/' + path[1:] else None
     if not rest.startswith("a/") or (len(rest) - 5) % 2:
         return None
     n = (len(rest) - 5) // 2
@@ -386,10 +399,10 @@ def parse_diff(text):
         # `-- x` reads `--- x` and is content, not a file header.
         elif hunk is None and line.startswith("--- ") and cur is not None:
             if cur["path"] is None and line != "--- /dev/null":
-                cur["path"] = line[4:].split("\t")[0][2:]  # strip a/
+                cur["path"] = _side_path(line[4:])
         elif hunk is None and line.startswith("+++ ") and cur is not None:
             if line != "+++ /dev/null":
-                cur["path"] = line[4:].split("\t")[0][2:]  # strip b/
+                cur["path"] = _side_path(line[4:])
         elif line.startswith("@@") and cur is not None:
             hunk = {"header": line, "lines": []}
             cur["hunks"].append(hunk)
@@ -1062,7 +1075,9 @@ def main(argv=None):
         return 2
 
     try:  # echo file content byte-faithfully, not via a cp1252 console default
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        # \n on every platform: Windows' \r\n costs tokens on each line
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace",
+                               newline="\n")
     except (AttributeError, ValueError):
         pass
     print("\n".join(lines))

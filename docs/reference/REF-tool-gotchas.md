@@ -21,7 +21,7 @@ it in advance.
 | `structo` | Streams everything (memory O(schema+samples)). `-` (or piped input with no FILE) reads stdin; `--format` skips detection. `--select`/`--raw` **refuse rather than truncate** when over an explicit budget — they feed `awk`/`sort`, not context. A leading `[N]` in `--path` picks JSONL record N. |
 | `repoindex` | `extract()` is pure and filesystem-free (`codediff` reuses it on git blobs). Every ref is tagged `resolved` or `heuristic`, never dropped. `update` is incremental. |
 | `codediff` | There is no `--llm` flag — `--json` **is** the narrator payload. Risk is a flat list of explainable flags, never a grade (decision 0002). Markdown gets a structural pass (headings/fenced code, paired by heading path), not a symbol one (ADR-009); Rust is symbols only (no refs/imports); what is still unanalyzed is reported as a share of the change, so read that line before trusting the summary as complete. Same `$HOME` git ceiling as `gitbrief` (`CODEDIFF_NO_CEILING=1`). Exit 0 ok, 2 usage/git error. |
-| `mcp` | Tools run in the **server's** working directory (whichever directory the client launched it from) unless a call passes `cwd`. Text is verbatim, so on Windows it keeps the CLI's `\r\n`. Child stdin is closed, so `structo` needs a `file` (there is no stdin mode). A CLI's nonzero exit is a result with `isError: true` (its stdout then stderr); only a malformed call (unknown tool or argument, missing required) is a JSON-RPC -32602. |
+| `mcp` | Tools run in the **server's** working directory (whichever directory the client launched it from) unless a call passes `cwd`. Text is the CLI's output, verbatim. Child stdin is closed, so `structo` needs a `file` (there is no stdin mode). A CLI's nonzero exit is a result with `isError: true` (its stdout then stderr); only a malformed call (unknown tool or argument, missing required) is a JSON-RPC -32602. |
 
 ## Test-suite quirks
 
@@ -55,8 +55,7 @@ deterministic.
 ## Environment variables
 
 There is no `.env` file and nothing loads one. These are read directly from the
-process environment, and none is a secret: three behaviour toggles plus
-`codediff`'s two `repoindex` locators.
+process environment, and none is a secret.
 
 | variable | tool | effect |
 |---|---|---|
@@ -64,6 +63,8 @@ process environment, and none is a secret: three behaviour toggles plus
 | `GITBRIEF_NO_CEILING` | `gitbrief` | Lifts the `$HOME` git-discovery ceiling. |
 | `CODEDIFF_NO_CEILING` | `codediff` | The same, for `codediff`. |
 | `CODEDIFF_REPOINDEX` | `codediff` | Directory containing the `repoindex` package, when it is not installed and not the sibling checkout. Also settable with `--repoindex-lib`. |
+| `TOKQ_TOKENIZER` | `tokq` | `auto`, `tiktoken` or `heuristic`. Also settable with `--tokenizer`. |
+| `LLM_TOOLS_SAVINGS_ROOT` | guard hook | Checkout that receives the savings log (`.savings/`, `savings_record.md`). |
 | `CODEDIFF_REPOINDEX_BIN` | `codediff` | `repoindex` command for the implicit `update` before the test-coverage flags. Also settable with `--repoindex`. |
 
 See `docs/decisions/0010-no-env-example.md` for why there is no

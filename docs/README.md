@@ -1,6 +1,6 @@
 # Repository Documentation
 
-LLM-tools is a toolkit of small CLI utilities that help coding agents spend fewer tokens. All eleven tools are implemented and tested; [`START.md`](../START.md) is the original per-tool spec and bootstrap-prompt reference.
+LLM-tools is a toolkit of small CLI utilities that help coding agents spend fewer tokens. Nine tools are live, two are archived (`docs/decisions/0009`); [`START.md`](../START.md) is the original per-tool spec and bootstrap-prompt reference.
 
 ## Current Layout
 
@@ -10,9 +10,8 @@ LLM-tools is a toolkit of small CLI utilities that help coding agents spend fewe
 - `docs/PRDs/`: product requirement drafts and tool briefs
 - `docs/known-issues/`: open limitations, bugs, and follow-ups
 - Each `tools/<name>/` directory also carries a standard tool-level doc set:
-  `README.md`, `PRD.md`, `ARCHITECTURE.md`, `CONVENTIONS.md`, `STATUS.md`,
-  `ROADMAP.md`, `CHANGELOG.md`, `DECISIONS.md`, `TESTING.md`, and
-  `CONTRIBUTING.md`.
+  `README.md`, `PRD.md`, `ARCHITECTURE.md`, `STATUS.md`, `ROADMAP.md`,
+  `CHANGELOG.md`, `DECISIONS.md`, and `TESTING.md`.
 
 ## Working Rules
 
