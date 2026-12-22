@@ -1,5 +1,12 @@
 # structo Changelog
 
+- 2026-12-22: v0.9.1 — **large JSON reads about 3× faster**: string content is
+  taken in slices, not a character at a time (22 MB file: 4.6 s → 1.5 s,
+  output unchanged). **Output lines end in `\n` on Windows too**; each
+  used to end in `\r\n`, one wasted token a line
+  (known-issue mcp-text-content-carries-crlf-on-windows).
+  3 new tests (134 total).
+
 - 2026-10-29: v0.9.0 — wave-3 papercuts. **CSV:** a `.csv` whose header
   has `;` and no `,` is read `;`-delimited (`delimiter ';'` in the
   header); rows with a field count other than the header's get a

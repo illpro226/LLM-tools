@@ -1,6 +1,6 @@
 # STATUS — LLM-tools
 
-Last updated: 2026-12-09
+Last updated: 2026-12-22
 
 Written to be read by an agent starting cold. Keep it under a screen. Each
 tool's own `tools/<name>/STATUS.md` is the authority on that tool — this file is
@@ -28,9 +28,17 @@ the suite.
   registered anywhere yet, and whether it changes adoption is unmeasured
   (`mcp/STATUS.md`).
 - `python scripts/test_all.py` runs every suite in parallel and states the
-  result in one screen: nine tools plus `mcp/` and `conformance/` (11 suites).
-  Run 2026-11-21: all 11 pass, 838 tests, 110s (counts live in each
-  `STATUS.md`). The long-path budget-test failure in worktrees is fixed.
+  result in one screen: nine tools, `mcp/`, `conformance/` and the guard hook
+  (12 suites; counts live in each `STATUS.md`). Run 2026-12-22: all pass, 41s
+  (structo's two memory tests are most of it).
+- **2026-12-22 review:** `hooks/llm-tools-guard.py` had missed the 2026-10-28
+  grep `-c`/`-l`/`-L`/`-q` allowance, which went only to the installed copy;
+  it is back, and the hook's cases now run in `test_all.py`. structo reads
+  large JSON ~3× faster; xread, structo and gitbrief write `\n` on Windows;
+  `sgrep -c` works; gitbrief keeps C-quoted names intact. Removed as stale or
+  redundant: `doc/`, `tools/tool_docs.md`, each tool's `CONTRIBUTING.md` and
+  `CONVENTIONS.md`, the empty root `CHANGELOG.md`,
+  `archive/possible-new-additions.md`.
 - 2026-10-30: the four JS/TS scanner copies were reconciled (regex-literal
   handling) and `conformance/` now holds them together (ADR 0012, 25 passed
   plus 1 expected xfail): xread v0.8.2, repomap v0.6.5, repoindex v0.1.15,
@@ -81,21 +89,18 @@ the suite.
 - `START.md` is historical. It describes what each tool was originally for, not
   what it does now, and carries its own banner saying so. Nobody has decided
   whether it should be archived.
-- `doc/` still exists as a compatibility alias for `docs/`. Nothing has been
-  moved out of it and nothing has decided when it goes away.
-
+- Undecided after the 2026-12-22 review: delete `archive/rq` and
+  `archive/testmap` (needs a record superseding 0009), whether the
+  `repoindex` CLI earns its keep, and refreshing `docs/one-pager.md`.
 - `docs/known-issues/guard-denials-cost-a-round-trip.md` was re-measured
   2026-10-28 (`scripts/token_audit.py --since 2026-10-10`): re-issues per
   API call did not drop (38.6 → 42.5 per 1k; 2.5% → 2.6% of cost), because
   100 of 101 grep denials are chained calls the rewrite cannot touch.
   Non-recursive grep `-c`/`-l`/`-L` and `-q` are now allowed (18 of the 101).
   Next candidate: chained `grep -n` on short named files, undecided.
-- Open known issues: `guard-denials-cost-a-round-trip` (above),
-  `mcp-text-content-carries-crlf-on-windows` (re-scoped: the xread, structo
-  and gitbrief CLIs emit CRLF), `sgrep-rejects-dash-c-count-flag`.
+- Open known issues: `guard-denials-cost-a-round-trip` (above).
 - Register the MCP adapter in an agent (Codex first, since it has no hooks)
   and record whether the core four get reached for more often.
-- Retire `doc/` and `START.md`, or write down why they stay.
 - Review follow-ups (suggestions, not decided):
   - Duplicated code: the JS/TS scanner copies were reconciled on 2026-10-30
     and are now held together by `conformance/` (ADR 0012). Still without a

@@ -1,8 +1,11 @@
 # ISS — mcp: xread, structo and gitbrief text arrives with CRLF line ends on Windows
 
-Status: open
+**RESOLVED 2026-12-22 (xread v0.8.3, structo v0.9.1, gitbrief v0.5.1).** Each CLI pins stdout
+to `newline="\n"`, as sgrep does; the adapter is unchanged.
+
+Status: fixed
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-12-22
 Severity: papercut (token waste; the adapter is byte-identical to the CLI, as designed)
 
 ## What broke

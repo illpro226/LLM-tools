@@ -95,8 +95,8 @@ you can follow up on, and accepts `--max-tokens N` to cap output size
 
 ## Using this with a coding agent
 
-[`AGENTS.md`](AGENTS.md) has a copy-pasteable section ("Use these tools
-instead of built-ins") for dropping into any project's `AGENTS.md` or
+[`REF-adopt-the-suite.md`](docs/reference/REF-adopt-the-suite.md) is a
+copy-pasteable section ("Use these tools instead of built-ins") for dropping into any project's `AGENTS.md` or
 your agent's global instructions, so it reaches for these tools instead
 of raw `cat`/`grep`/`git diff`.
 
@@ -108,7 +108,8 @@ of raw `cat`/`grep`/`git diff`.
   (currently `rq`, `testmap`); code and tests kept, not installed or on
   PATH — see [`docs/decisions/0009`](docs/decisions/0009-archive-rq-testmap.md)
 - `bin/` — PATH shims
-- `hooks/` — optional Claude Code enforcement hook (see above); `scripts/install-hook.sh` / `.ps1` install it
+- `hooks/` — optional Claude Code enforcement hook (see above); `scripts/install-hook.sh` / `.ps1` install it.
+  Edit it here and reinstall, never the installed copy
 - `docs/` — cross-tool documentation: [`docs/decisions/`](docs/decisions/)
   (binding architecture/scope decisions), [`docs/PRDs/`](docs/PRDs/),
   [`docs/known-issues/`](docs/known-issues/)

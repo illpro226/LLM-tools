@@ -1,6 +1,8 @@
+import io
 import os
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -788,3 +790,30 @@ def test_ceiling_refusal_names_the_escape_hatch(tmp_path, monkeypatch,
     code, out, err = run(["log", "-n", "1"], capsys)
     assert code == 2
     assert "set GITBRIEF_NO_CEILING=1" in err
+
+
+def test_output_is_lf_on_every_platform(monkeypatch, repo):
+    """Windows' text-mode stdout wrote \r\n, one wasted token a line; a
+    stdout opened with newline="\r\n" behaves the same way anywhere."""
+    buf = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(
+        buf, encoding="cp1252", newline="\r\n"))
+    monkeypatch.chdir(repo)
+    assert gitbrief.main([]) == 0
+    sys.stdout.flush()
+    assert buf.getvalue().count(b"\n") >= 2 and b"\r" not in buf.getvalue()
+
+
+@pytest.mark.parametrize("header, path", [
+    (r'diff --git "a/q\"x.py" "b/q\"x.py"', r'"q\"x.py"'),
+    (r'diff --git "a/sp \t.py" "b/sp \t.py"', r'"sp \t.py"'),
+])
+def test_c_quoted_path_keeps_its_quotes(header, path):
+    """A name git C-quotes printed as `/q\"x.py"`: the side prefix was cut
+    without counting the opening quote. With no hunks it was dropped."""
+    a, b = header[len("diff --git "):].split(' "b/')
+    text = "\n".join([header, "--- " + a, '+++ "b/' + b,
+                      "@@ -0,0 +1 @@", "+x", ""])
+    assert [f["path"] for f in gitbrief.parse_diff(text)] == [path]
+    empty = header + "\nnew file mode 100644\nindex 0000000..e69de29\n"
+    assert [f["path"] for f in gitbrief.parse_diff(empty)] == [path]

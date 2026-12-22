@@ -1117,3 +1117,42 @@ def test_select_unknown_csv_column_is_an_error(tmp_path, capsys):
     code, out, err = run([p, "--select", "a,zz"], capsys)
     assert code == 2 and out == ""
     assert "no column zz" in err and "columns: a, b" in err
+
+
+def test_output_is_lf_on_every_platform(monkeypatch, tmp_path):
+    """Windows' text-mode stdout wrote \r\n, one wasted token a line; a
+    stdout opened with newline="\r\n" behaves the same way anywhere."""
+    buf = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(
+        buf, encoding="cp1252", newline="\r\n"))
+    src = tmp_path / "a.json"
+    src.write_text('{"a": 1, "b": [2]}')
+    assert structo.main([str(src)]) == 0
+    sys.stdout.flush()
+    assert buf.getvalue().count(b"\n") >= 2 and b"\r" not in buf.getvalue()
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_string_runs_survive_any_chunk_boundary(full):
+    """Plain string content is taken in slices; escapes, surrogate pairs,
+    the 64-char cap and line counting must not depend on where a read ends."""
+    text = json.dumps({"k\u00e9y": "x" * 63 + "\U0001f600" + "tail\n\"q\"",
+                       "a" * 80: "y" * 200, "e": ""}, indent=1)
+
+    class Chunks:
+        def __init__(self, size):
+            self.size, self.at = size, 0
+
+        def read(self, _):
+            part = text[self.at:self.at + self.size]
+            self.at += self.size
+            return part
+
+    want = list(structo.json_events(Chunks(1), full))
+    values = [e[2] for e in want if e[0] == "scalar"]
+    if full:
+        assert values == list(json.loads(text).values())
+    else:
+        assert values[1] == "y" * 64
+    for size in (2, 3, 7, 64, 65, 65536):
+        assert list(structo.json_events(Chunks(size), full)) == want

@@ -29,7 +29,7 @@ import subprocess
 import sys
 import threading
 
-__version__ = "0.8.1"
+__version__ = "0.8.2"
 
 SHOW_ALL_LIMIT = 5    # files with <= this many matching lines show them all
 REPRESENTATIVES = 3   # distinct lines shown when a file exceeds the limit
@@ -543,7 +543,8 @@ def main(argv=None):
                              "shown")
     parser.add_argument("--files-only", action="store_true",
                         help="ranked matching-file list only")
-    parser.add_argument("--counts-only", action="store_true",
+    # -c is grep's spelling of the same request, as -e and -n are above.
+    parser.add_argument("--counts-only", "-c", "--count", action="store_true",
                         help="ranked file list with match counts")
     parser.add_argument("--no-collapse", action="store_true",
                         help="show every match line instead of one "

@@ -1,5 +1,10 @@
 # xread Changelog
 
+- 2026-12-22: v0.8.3 - **Output lines end in `\n` on Windows too**; each
+  used to end in `\r\n`, one wasted token a line
+  (known-issue mcp-text-content-carries-crlf-on-windows).
+  1 new test (97 total).
+
 - 2026-10-30: v0.8.2 - **a `/` after a string or regex literal is a
   division.** The literal was dropped before the regex check, so in
   `y = "8" / 2; z = {a: 1 / 3};` the `/` after `=` opened a regex that ate

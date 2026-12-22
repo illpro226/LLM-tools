@@ -1,6 +1,6 @@
 # xread Status
 
-Implemented (v0.8.2) and passing tests. A call with no mode flag defaults to
+Implemented (v0.8.3) and passing tests. A call with no mode flag defaults to
 `--headings` (v0.4.1) rather than erroring.
 
 - `xread.py` — single-file CLI covering all PRD modes plus the markdown mode
@@ -42,7 +42,7 @@ Implemented (v0.8.2) and passing tests. A call with no mode flag defaults to
   `--lines`, `--top` without `--query`. Two spellings of one file are read
   once. A file with a NUL byte in its first 8 KiB exits 2 with
   `PATH looks binary` instead of printing U+FFFD junk.
-- Tests: `tests/test_xread.py` (96 tests) against fixtures in
+- Tests: `tests/test_xread.py` (97 tests) against fixtures in
   `tests/fixtures/` (sample.py, sample.ts, module_consts.ts, doc.md,
   rank.md, api.md, schema.prisma, sample.rs, generated big.py).
 

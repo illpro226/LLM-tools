@@ -1,5 +1,12 @@
 # gitbrief Changelog
 
+- 2026-12-22: v0.5.1 — **`hunks` garbled a file name git C-quotes**: `q"x.py`
+  printed as `/q\"x.py"`, and an empty or binary file with such a name was
+  dropped. It now keeps its quotes, as in the status table. **Output lines end in `\n` on Windows too**; each
+  used to end in `\r\n`, one wasted token a line
+  (known-issue mcp-text-content-carries-crlf-on-windows).
+  3 new tests (70 total).
+
 - 2026-10-29: v0.5.0 — **Wave-3 papercuts.** (1) Diffs are read without
   universal-newline translation, so LF → CRLF no longer shows as identical
   `-`/`+` lines: the file row says `line endings only: LF → CRLF` and the

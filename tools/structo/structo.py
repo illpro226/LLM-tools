@@ -41,7 +41,7 @@ import shutil
 import sys
 import tempfile
 
-__version__ = "0.9.0"
+__version__ = "0.9.1"
 
 DEFAULT_SAMPLE = 10
 # ADR-006: schema output is capped by default; --select/--raw are not.
@@ -111,6 +111,8 @@ _EXPECTED = {_VALUE: "a value", _VALUE_OR_CLOSE: "a value or ']'",
              _KEY: "a string key", _KEY_OR_CLOSE: "a string key or '}'",
              _COLON: "':'", _END: "end of input"}
 STRING_CAP = 64
+# String content with nothing to decode; \n stays out so lines are counted.
+_PLAIN_RUN = re.compile(r'[^"\\\n]+').match
 
 
 def json_events(fh, full=False, name="input"):
@@ -223,7 +225,24 @@ def json_events(fh, full=False, name="input"):
         chunk = fh.read(65536)
         if not chunk:
             break
-        for ch in chunk:
+        i, end = 0, len(chunk)
+        while i < end:
+            if mode == 1 and not esc:
+                # Most of a big file is string content: take it in one
+                # slice instead of a character at a time.
+                m = _PLAIN_RUN(chunk, i)
+                if m:
+                    n = m.end() - i
+                    if full or is_key:
+                        sbuf.append(m.group())
+                    elif slen < STRING_CAP:
+                        sbuf.append(m.group()[:STRING_CAP - slen])
+                    slen += n
+                    pos += n
+                    i += n
+                    continue
+            ch = chunk[i]
+            i += 1
             if mode == 1:
                 if esc:
                     esc = False
@@ -264,7 +283,9 @@ def json_events(fh, full=False, name="input"):
                     if not _HEX.issuperset(ubuf):
                         fail("invalid escape '\\u%s'" % "".join(ubuf))
                     cp = int("".join(ubuf), 16)
+                    # only an escape leaves a lone surrogate, one char long
                     if 0xDC00 <= cp <= 0xDFFF and sbuf \
+                            and len(sbuf[-1]) == 1 \
                             and 0xD800 <= ord(sbuf[-1]) <= 0xDBFF:
                         hi = ord(sbuf[-1])       # pair with high surrogate
                         sbuf[-1] = chr(0x10000 + ((hi - 0xD800) << 10)
@@ -1575,16 +1596,13 @@ def summarize(path, fmt, sample, target):
     return "", [lambda lv=lv: render_log(model, lv) for lv in (0, 1, 2)]
 
 
-def _relax_stdout(newline=None):
+def _relax_stdout():
     """Pin UTF-8 so echoed values survive a cp1252 console default, and never
-    die on an unencodable byte; --select also pins \\n endings so the TSV pipes
-    the same way on every platform."""
+    die on an unencodable byte; \\n endings on every platform, so output pipes the
+    same way and Windows spends no token per line on a \\r."""
     try:
-        if newline is None:
-            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-        else:
-            sys.stdout.reconfigure(encoding="utf-8", errors="replace",
-                                   newline=newline)
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace",
+                               newline="\n")
     except (AttributeError, ValueError):
         pass
 
@@ -1735,7 +1753,7 @@ def _run(args, shown):
                     "%d rows are ~%d tokens (budget %d); --select never "
                     "drops records — pipe it to awk/sort rather than "
                     "reading it" % (rows, size // 4, budget))
-        _relax_stdout(newline="\n")
+        _relax_stdout()
         for line in select_rows(args.file, fmt, target, fields):
             print(line)
         return 0

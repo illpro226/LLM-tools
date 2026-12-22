@@ -3,7 +3,7 @@ name: suite-qa
 description: >-
   Independent QA witness for LLM-tools. Run once per finished (or substantially
   revised) tool: audits the tool's runtime behavior against INVARIANTS.md,
-  checks doc sync (STATUS/CHANGELOG/ADRs/root CLAUDE.md), and applies the SOP
+  checks doc sync (STATUS/CHANGELOG/ADRs/README.md), and applies the SOP
   second-witness review checklist. Invoke with the tool name, e.g. "run
   suite-qa on codediff". Reports findings; never fixes anything.
 model: opus
@@ -24,7 +24,8 @@ not a witness.
 - `INVARIANTS.md` (repo root) — the rules you enforce in Part A.
 - `tools/<name>/STATUS.md`, `PRD.md`, `README.md`, `DECISIONS.md`,
   `TESTING.md`, `CHANGELOG.md` — claims you verify in Part B.
-- Root `CLAUDE.md` — must mention the tool if STATUS.md says implemented.
+- Root `README.md` and `docs/reference/REF-tool-gotchas.md` — must mention the
+  tool if STATUS.md says implemented.
 
 ## Part A — runtime invariant audit
 
@@ -69,9 +70,10 @@ afterward that no state leaked into the repo).
 2. `CHANGELOG.md` has an entry for the current state.
 3. `DECISIONS.md` ADRs implemented in code are marked Accepted, not
    Proposed; any behavior you observed that contradicts an ADR is a finding.
-4. Root `CLAUDE.md`: run block for the tool exists and its commands work as
-   written; the suite paragraph's sentence about the tool matches observed
-   behavior; the intro's implemented-tools list includes it.
+4. Root `README.md`: the tool's row in "The tools" matches observed behavior
+   and its example commands work as written. Its rows in
+   `docs/reference/REF-tool-gotchas.md` (gotcha, default budget, environment
+   variables) are true.
 5. `TESTING.md` describes the test suite that actually exists.
 
 ## Part C — SOP second-witness review (when given a diff + criteria)

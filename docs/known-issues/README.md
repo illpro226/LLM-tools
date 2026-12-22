@@ -33,8 +33,10 @@ confirmed resolved.
 
 ## Guard-hook issues specifically
 
-The guard hook (`~/.claude/hooks/llm-tools-guard.py`) lives outside this
-repo and most of this directory's history is about it. Its regression tests
+The guard hook's source is `hooks/llm-tools-guard.py`; Claude Code runs the
+copy `scripts/install-hook.*` puts in `~/.claude/hooks/`. Edit the source and
+reinstall: a fix made only to the installed copy is lost (it happened,
+2026-10-28). It most of this directory's history is about it. Its regression tests
 are `scripts/test-guard-hook.py` — **add a case there when you fix a
 guard-hook issue**, and run it before and after. Every carve-out and closed
 bypass in `archive/` is an entry in that CORPUS; the one fix that shipped

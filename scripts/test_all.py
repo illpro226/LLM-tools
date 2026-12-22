@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Run every live tool's test suite and state the result in one screen.
 
-    python scripts/test_all.py              the nine tools + mcp/ + conformance/, in parallel
+    python scripts/test_all.py              the nine tools + mcp/ + conformance/ + the
+                                            guard hook, in parallel
     python scripts/test_all.py --archived   also archive/rq, archive/testmap
     python scripts/test_all.py xread sgrep  just these
 
@@ -21,7 +22,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLS = ("tokq", "runlite", "xread", "sgrep", "repomap", "gitbrief",
-         "structo", "repoindex", "codediff", "mcp", "conformance")
+         "structo", "repoindex", "codediff", "mcp", "conformance", "hook")
 ARCHIVED = ("rq", "testmap")
 _COUNT = re.compile(r"(\d+) (passed|failed|errors?|skipped|xfailed|xpassed)")
 
@@ -36,8 +37,31 @@ def _suite_dir(name):
     return None
 
 
+def run_hook():
+    """The guard hook's own script, reported like a pytest suite."""
+    start = time.monotonic()
+    # Its rewrite case needs `sgrep` on PATH; use this checkout's shims.
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", PATH=os.pathsep.join(
+        (os.path.join(ROOT, "bin"), os.environ.get("PATH", ""))))
+    proc = subprocess.run(
+        [sys.executable, os.path.join(ROOT, "scripts", "test-guard-hook.py")],
+        cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+        errors="replace", env=env)
+    lines = proc.stdout.splitlines()
+    failures = [l for l in lines if l.startswith("FAIL")]
+    counts = {"passed": sum(l.startswith("ok ") for l in lines)}
+    if failures:
+        counts["failed"] = len(failures)
+    elif proc.returncode != 0:
+        failures = (proc.stdout + proc.stderr).strip().splitlines()[-5:]
+    return ("hook", proc.returncode == 0, counts, failures,
+            time.monotonic() - start)
+
+
 def run_suite(name):
     """(name, ok, counts, failures, seconds)."""
+    if name == "hook":
+        return run_hook()
     path = _suite_dir(name)
     if path is None:
         return name, False, {}, ["no such tool: %s" % name], 0.0
@@ -67,7 +91,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="test_all", description="run every tool's pytest suite")
     parser.add_argument("tools", nargs="*", metavar="TOOL",
-                        help="subset to run (default: the nine live tools + mcp + conformance)")
+                        help="subset to run (default: the nine live tools + mcp + conformance + hook)")
     parser.add_argument("--archived", action="store_true",
                         help="also run archive/rq and archive/testmap")
     parser.add_argument("--serial", action="store_true",

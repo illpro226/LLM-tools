@@ -35,7 +35,7 @@ import os
 import re
 import sys
 
-__version__ = "0.8.2"
+__version__ = "0.8.3"
 
 PY_EXTS = {".py", ".pyi"}
 TS_EXTS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"}
@@ -1175,7 +1175,9 @@ def main(argv=None):
         return 2
 
     try:  # echo file content byte-faithfully, not via a cp1252 console default
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        # \n on every platform: Windows' \r\n costs tokens on each line
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace",
+                               newline="\n")
     except (AttributeError, ValueError):
         pass
     if lines:

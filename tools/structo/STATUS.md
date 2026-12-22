@@ -1,6 +1,6 @@
 # structo Status
 
-Implemented (v0.9.0) and passing tests.
+Implemented (v0.9.1) and passing tests.
 
 - `structo.py` — single-file CLI printing the schema and shape of a data
   file instead of its content. Formats: JSON, JSONL, YAML (via PyYAML —
@@ -85,7 +85,7 @@ Implemented (v0.9.0) and passing tests.
 - Usage errors (argparse, exit 2): `--sample` below 1, a negative
   `--max-tokens`, an empty `--select`. A CSV/TSV `--select` field naming
   no header column exits 2 and lists the columns.
-- Tests: `tests/test_structo.py` (131 tests) over one committed fixture
+- Tests: `tests/test_structo.py` (134 tests) over one committed fixture
   per format plus the generated large files (slow-marked).
 
 Not done / later: XML has no `--path` zoom and no `--select`; no

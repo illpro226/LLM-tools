@@ -15,12 +15,11 @@ never being reached for (`docs/decisions/0009`).
 | "Why is it like this?" — suite-wide | `docs/decisions/` (binding) | git history |
 | "Why is it like this?" — one tool | `tools/<name>/DECISIONS.md` | `docs/decisions/` |
 | What a tool does today, and its test count | `tools/<name>/STATUS.md` (the authority) | `START.md` |
-| Current state of the suite | `STATUS.md` | `CHANGELOG.md` |
+| Current state of the suite | `STATUS.md` | — |
 | A tool that misbehaved | `docs/known-issues/` — file it there | — |
 | What each tool was originally for | `START.md` (historical, not current) | — |
 
-`doc/` is a compatibility alias for `docs/` — put new documentation in `docs/`,
-and keep doc links repo-relative.
+Keep doc links repo-relative.
 
 ## Commands
 
@@ -31,13 +30,13 @@ status: python scripts/check_status.py .
 env:    python scripts/check_env.py .
 ```
 
-One suite, `--archived`, `conformance/`: `docs/reference/REF-test-suite.md`.
+One suite, `--archived`, `conformance/`, the guard hook: `docs/reference/REF-test-suite.md`.
 
 ## Environment — what a cold agent would otherwise have to discover
 
 - Toolchain: `python` and `git`. `rg` is needed at runtime by `sgrep` only.
 - All tools are stdlib-only Python, single-file except `repoindex` (a package).
-- Five env vars, none secret; **nothing loads a `.env`**, so deliberately no
+- Seven env vars, none secret; **nothing loads a `.env`**, so deliberately no
   `.env.example` (`docs/decisions/0010`). List: `REF-tool-gotchas.md`.
 - The tools are on PATH via shims in `bin/` — `.cmd` for cmd/PowerShell,
   extensionless `sh` for Git Bash/WSL (new shells only). If a name is not

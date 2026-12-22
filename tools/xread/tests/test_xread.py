@@ -1,5 +1,7 @@
+import io
 import os
 import re
+import sys
 
 import xread
 
@@ -1021,3 +1023,14 @@ def test_binary_file_is_refused(tmp_path, capsys, mode):
     code, out, err = run([str(p)] + mode, capsys)
     assert code == 2 and out == ""
     assert "bin.dat looks binary" in err
+
+
+def test_output_is_lf_on_every_platform(monkeypatch):
+    """Windows' text-mode stdout wrote \r\n, one wasted token a line; a
+    stdout opened with newline="\r\n" behaves the same way anywhere."""
+    buf = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(
+        buf, encoding="cp1252", newline="\r\n"))
+    assert xread.main([fx("sample.py"), "--headings"]) == 0
+    sys.stdout.flush()
+    assert buf.getvalue().count(b"\n") >= 2 and b"\r" not in buf.getvalue()

@@ -1,6 +1,6 @@
 # gitbrief Status
 
-Implemented (v0.5.0) and passing tests.
+Implemented (v0.5.1) and passing tests.
 
 - `gitbrief.py` — single-file, stdlib-only CLI over subprocess `git`
   plumbing (`status --porcelain=v2 --branch`, `diff --numstat`,
@@ -48,7 +48,7 @@ Implemented (v0.5.0) and passing tests.
   `$HOME` (ADR-007); `GITBRIEF_NO_CEILING=1` overrides (`0`, `false`,
   `no`, `off` and empty leave the ceiling on). When the ceiling hides a repo
   at `$HOME`, the error names the escape hatch.
-- Tests: `tests/test_gitbrief.py` (67 tests) against temp repos scripted
+- Tests: `tests/test_gitbrief.py` (70 tests) against temp repos scripted
   by the suite (upstream drift via a local bare remote, staged + unstaged
   + untracked with exact counts, feature branch with known symbol edits);
   host git config is neutralized. The two scripted repos are built once

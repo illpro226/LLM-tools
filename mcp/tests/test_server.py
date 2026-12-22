@@ -171,7 +171,7 @@ def test_structo_parity_with_flags(session, data_file):
     raw, _ = cli("structo", "--path", "name", "--raw", data_file)
     result = session.call("structo", {"file": data_file, "path": "name",
                                       "raw": True})
-    assert result["content"][0]["text"] == raw  # CRLF on Windows, verbatim
+    assert result["content"][0]["text"] == raw  # verbatim
     assert raw.strip() == "x"
 
 
