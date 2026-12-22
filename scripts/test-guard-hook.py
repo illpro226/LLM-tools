@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Behavioural tests for the LLM-tools guard hook.
 
-The hook (`~/.claude/hooks/llm-tools-guard.py`) lives outside this repo and
-has no test suite of its own. Six issues have been filed against it and
+The hook's source is `hooks/llm-tools-guard.py`; `scripts/install-hook.*`
+copies it to `~/.claude/hooks/`. Edit it here, then install: a fix made only
+to the installed copy is lost to the next install. By default this tests the
+repo's copy, and says so when the installed one differs. Six issues have been filed against it and
 fixed, each verified by a throwaway script that was then lost — and the
 2026-08-06 redirect carve-out shipped a bypass precisely because nothing
 re-ran the earlier cases. This file is that missing memory: every carve-out
@@ -33,7 +35,15 @@ import subprocess
 import sys
 import tempfile
 
-DEFAULT_HOOK = os.path.expanduser("~/.claude/hooks/llm-tools-guard.py")
+DEFAULT_HOOK = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "hooks", "llm-tools-guard.py")
+INSTALLED_HOOK = os.path.expanduser("~/.claude/hooks/llm-tools-guard.py")
+
+
+def _source(path):
+    with open(path, encoding="utf-8") as fh:  # universal newlines: CRLF == LF
+        return fh.read()
 
 
 def _fixture(lines, width=0):
@@ -283,6 +293,14 @@ CORPUS = [
     ("ls; grep -c foo $FILES", "Bash", "DENY", "a variable could expand to -r", None),
     ("ls; rg -l foo src", "Bash", "DENY", "rg recurses by default", None),
     ("ls; grep -n foo a.txt", "Bash", "DENY", "matching lines, chained: still a dump", None),
+    ("ls; grep --rec -c foo .", "Bash", "DENY", "abbreviated --recursive", None),
+    ("ls; grep -l foo a.txt b.txt | xargs cat", "Bash", "DENY",
+     "-l piped onward: the next stage may dump", None),
+    ("ls; grep -c 'a;b' a.txt 2>/dev/null", "Bash", "ALLOW",
+     "separator inside the quoted pattern", "loosen"),
+    ("grep -c foo a.txt; grep -n foo b.txt", "Bash", "DENY",
+     "a bounded grep does not vouch for the next one", None),
+    ("ls; grep -A3 -m 5 foo a.txt", "Bash", "DENY", "value flags alone don't bound", None),
     ("rg -e -foo src", "Bash", "DENY", "pattern starting with -", None),
     ('rg "$(whoami)" .', "Bash", "DENY",
      "command substitution: never auto-approved by a rewrite", None),
@@ -605,6 +623,10 @@ def main():
             else:
                 print(f"ok   flipped {o}->{n} as intended: {label}")
 
+    if (os.path.exists(INSTALLED_HOOK)
+            and _source(INSTALLED_HOOK) != _source(args.hook)):
+        print(f"\nnote: {INSTALLED_HOOK} differs from the hook tested; "
+              "run scripts/install-hook to update it")
     print(f"\n{fails} failure(s) over {len(CORPUS)} cases")
     return 1 if fails else 0
 

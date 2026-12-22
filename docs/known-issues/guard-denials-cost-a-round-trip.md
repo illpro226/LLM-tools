@@ -109,6 +109,11 @@ hook flips 18 of the 101 grep denials to allow and nothing else; 15 new cases in
 `scripts/test-guard-hook.py` (171 total, 0 failures, differential clean
 apart from the 6 intended flips).
 
+**Repo copy caught up 2026-12-22.** The 2026-10-28 change was made only to the
+installed hook; `hooks/llm-tools-guard.py` lacked it until it was rewritten
+here from the test cases. It also keeps the deny when the grep is piped onward.
+`test_all.py` now runs the hook's cases against the repo copy.
+
 Still open, by size:
 
 - **grep printing matching lines, chained** (~83): mostly `grep -n PAT FILE`

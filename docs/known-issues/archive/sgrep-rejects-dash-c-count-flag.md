@@ -1,8 +1,10 @@
 # ISS — sgrep rejects grep's `-c` (count) flag
 
-Status: open
+**RESOLVED 2026-12-22 (sgrep v0.8.2).** `-c` and `--count` are `--counts-only`.
+
+Status: fixed
 Opened: 2026-10-29
-Fixed: —
+Fixed: 2026-12-22
 Severity: papercut (dogfooding friction)
 
 ## What broke
@@ -25,4 +27,4 @@ No `-c` option is defined.
 
 ## What changed
 
-Nothing yet. Filed from the fix3-misc session.
+`-c`/`--count` added as aliases. Filed from the fix3-misc session.

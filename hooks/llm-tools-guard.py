@@ -27,7 +27,9 @@ verdict rejects the whole Bash command including any `&&`-chained steps.
     so do searches whose stdout is redirected to a file or piped into
     head/tail/wc, on the same reasoning as the `cat` carve-out below —
     output that never renders costs no tokens. Scoped per match, so a
-    redirect on one command in a chain does not vouch for another.)
+    redirect on one command in a chain does not vouch for another. Also
+    allowed: grep `-c`/`-l`/`-L` without recursion, and `-q`, which print
+    at most one line per named file.)
   - Bash/PowerShell `cat FILE` dumps -> xread / structo
     (heredocs, redirects, and pipes into head/tail/wc stay allowed, and so
     does `cat` of one file of <= MAX_RANGE_LINES lines and
@@ -878,6 +880,73 @@ REWRITE_NOTE = "[guard: ran "
 _STDERR_TAIL_RE = re.compile(r"\s+2>(?:/dev/null|&1)\s*$")
 
 
+# grep flags that keep a `-c`/`-l`/`-L` run at one line per named file. An
+# allowlist: anything else (`-r`, `-R`, `-d`, `-D`, `--recursive` and the
+# abbreviations GNU accepts for it, ...) leaves the deny in place.
+_GREP_BOOL = frozenset("cilLnHhwxFEGPqsvzoabIZ")
+_GREP_VALUE = frozenset("efmABC")
+_GREP_LONG_BOOL = frozenset((
+    "count", "files-with-matches", "files-without-match", "quiet", "silent",
+    "line-number", "with-filename", "no-filename", "ignore-case",
+    "word-regexp", "line-regexp", "fixed-strings", "extended-regexp",
+    "basic-regexp", "perl-regexp", "no-messages", "invert-match"))
+_GREP_PER_FILE = frozenset("clL") | {
+    "count", "files-with-matches", "files-without-match"}
+_GREP_QUIET = frozenset(("q", "quiet", "silent"))
+
+
+def _grep_is_per_file(m, command: str, raw: str, ps: bool) -> bool:
+    """True when the grep at `m` prints at most one line per file it names
+    (`-c`, `-l`, `-L`, not recursive), or nothing at all (`-q`).
+
+    Such a call is bounded by construction, so it is allowed even chained,
+    where no rewrite can reach it. rg never qualifies: it recurses by
+    default. Neither does a call holding `$` or a backtick, which could
+    expand to a `-r`, nor one piped onward (`grep -l x * | xargs cat`).
+    """
+    if m.group(0).split()[-1] == "rg" or "$" in raw or "`" in raw:
+        return False
+    own = _own_args(command, m.end())
+    if own != _own_pipeline(command, m.end()):
+        return False
+    # Masking preserves offsets, so this is the same slice, quotes intact.
+    words = _split_words(
+        _STDERR_RE.sub("", raw[m.end():m.end() + len(own)]), ps)
+    if words is None:
+        return False
+    seen, recursive, i = set(), False, 0
+    while i < len(words):
+        val = words[i][1]
+        i += 1
+        if val == "--":
+            break
+        if not val.startswith("-") or val == "-":
+            continue
+        if val.startswith("--"):
+            name, eq, _ = val[2:].partition("=")
+            if name == "regexp":
+                i += not eq
+            elif name == "recursive" and not eq:
+                recursive = True
+            elif name in _GREP_LONG_BOOL and not eq:
+                seen.add(name)
+            else:
+                return False
+            continue
+        for k, c in enumerate(val[1:], 1):
+            if c in _GREP_VALUE:
+                i += k + 1 == len(val)  # no attached value: skip the next word
+                break
+            if c in "rR":
+                recursive = True
+            elif c in _GREP_BOOL:
+                seen.add(c)
+            else:
+                return False
+    return bool(seen & _GREP_QUIET) or (
+        not recursive and bool(seen & _GREP_PER_FILE))
+
+
 def _suite_available(name: str) -> bool:
     return shutil.which(name) is not None
 
@@ -1185,6 +1254,8 @@ def check_shell(tool: str, raw_command: str, cwd=None, rewrite=True):
         rewritten = rewrite and _rewrite(tool, raw_command, cwd)
         if rewritten:
             return rewritten
+        if _grep_is_per_file(m, command, raw_command, ps):
+            continue
         deny_shell(
             command,
             "Raw grep/rg over files dumps unbudgeted lines. Use "
@@ -1194,7 +1265,8 @@ def check_shell(tool: str, raw_command: str, cwd=None, rewrite=True):
             "fold markers. (Filtering another command's "
             "output with `| grep` is allowed and was not matched here; so "
             "is a search whose stdout goes to a file or through "
-            "head/tail/wc, which costs no tokens.)")
+            "head/tail/wc, which costs no tokens, and a non-recursive "
+            "`grep -c`/`-l`/`-L` or any `grep -q`.)")
     for m in SGREP_PLAIN_RE.finditer(command):
         own = _own_pipeline(command, m.end())
         if "|" in own or STDOUT_REDIRECT_RE.search(own):
@@ -1574,7 +1646,8 @@ def _sgrep_baseline(rest: str, cwd: str):
     tokens = _shell_tokens(rest)
     if not tokens:
         return None
-    if any(t in ("--files-only", "--counts-only") for t in tokens):
+    if any(t in ("--files-only", "--counts-only", "--count", "-c")
+           for t in tokens):
         return None  # not a fair comparison against a raw content dump
     positional = []
     passthrough = []

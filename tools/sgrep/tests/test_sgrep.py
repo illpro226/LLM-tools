@@ -878,3 +878,12 @@ def test_no_collapse_unbounded_lists_every_match(tmp_path, capsys):
     rows = out.splitlines()
     assert code == 0 and len(rows) == 252
     assert rows[-1].endswith(":251: alpha DISTINCT_UNIQUE_LINE")
+
+
+@needs_rg
+@pytest.mark.parametrize("flag", ["-c", "--count"])
+def test_grep_count_flag_means_counts_only(capsys, flag):
+    """grep's -c was an argparse error that cost a round trip."""
+    want = run(rg_args("--counts-only"), capsys)
+    assert want[0] == 0 and want[1]
+    assert run(rg_args(flag), capsys) == want
