@@ -77,6 +77,9 @@ the suite.
   transcripts. The 2026-10-09 run is in `docs/reference/REF-token-cost-map.md`:
   the suite's own output is under 2% of cost; context re-reads (71%) and
   the fixed prompt prefix (25%) are where the tokens go now.
+  `scripts/prefix_breakdown.py` splits one session's prefix by part; with it,
+  settings switches on 2026-10-09 cut a fresh CLI session's first call from
+  52.9k to 21.7k tokens (the cost map's "Fixed prefix" section).
 
 ## Broken / stale
 
@@ -103,7 +106,10 @@ the suite.
   100 of 101 grep denials are chained calls the rewrite cannot touch.
   Non-recursive grep `-c`/`-l`/`-L` and `-q` are now allowed (18 of the 101).
   Next candidate: chained `grep -n` on short named files, undecided.
-- Open known issues: `guard-denials-cost-a-round-trip` (above).
+- Open known issues: `guard-denials-cost-a-round-trip` (above),
+  `sgrep-reads-piped-stdin-instead-of-the-folder`,
+  `sgrep-silent-when-every-file-is-gitignored` and
+  `sgrep-cmd-shim-splits-pattern-on-pipe`.
 - Register the MCP adapter in an agent (Codex first, since it has no hooks)
   and record whether the core four get reached for more often.
 - Review follow-ups (suggestions, not decided):
