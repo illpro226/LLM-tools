@@ -20,7 +20,7 @@ import argparse
 import os
 import sys
 
-__version__ = "0.2.1"
+__version__ = "0.2.2"
 # docs/decisions/0011: lint and multi-file output grow with the input.
 DEFAULT_MAX_TOKENS = 2000
 
@@ -48,6 +48,8 @@ DATA_EXTS = {
 MINIFIED_SUFFIXES = (".min.js", ".min.css", ".min.mjs", ".bundle.js")
 
 PROBE_BYTES = 8192        # binary sniff
+# Printable ASCII, tab, LF, CR, and everything UTF-8 uses above ASCII.
+TEXT_BYTES = bytes(b for b in range(256) if 32 <= b < 127 or b in (9, 10, 13) or b >= 128)
 SAMPLE_BYTES = 65536      # entropy / long-line sniff
 LONG_LINE_MAX = 500       # a line longer than this suggests minified
 LONG_LINE_AVG = 200       # ... when the average is also this long
@@ -115,8 +117,8 @@ def _looks_binary(probe):
     if b"\0" in probe:
         return True
     # High ratio of non-text bytes (outside printable ASCII / common UTF-8).
-    text = sum(1 for b in probe if 32 <= b < 127 or b in (9, 10, 13) or b >= 128)
-    return (len(probe) - text) / len(probe) > 0.30
+    # translate() drops them in C; a Python loop here was most of `dir`'s time.
+    return len(probe.translate(None, TEXT_BYTES)) / len(probe) > 0.30
 
 
 def _shannon_entropy(data):

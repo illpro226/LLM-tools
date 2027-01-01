@@ -84,6 +84,20 @@ def test_meter_flags_binary(capsys):
     assert "[binary: size-based estimate]" in out
 
 
+def test_binary_check_by_byte_value_and_ratio(tmp_path, capsys):
+    """Pins the rule across the v0.2.2 rewrite: NUL, or over 30% controls."""
+    for b in range(256):
+        (tmp_path / ("byte%03d" % b)).write_bytes(bytes([b]) * 10)
+    (tmp_path / "ratio30").write_bytes(b"\x01" * 30 + b"a" * 70)
+    (tmp_path / "ratio31").write_bytes(b"\x01" * 31 + b"a" * 69)
+    _, out, _ = run(["--tokenizer", "heuristic", "--max-tokens", "0"]
+                    + sorted(str(p) for p in tmp_path.iterdir()), capsys)
+    binary = {os.path.basename(l.split("  ")[-2]) for l in out.splitlines()
+              if l.endswith("[binary: size-based estimate]")}
+    controls = [b for b in range(32) if b not in (9, 10, 13)] + [127]
+    assert binary == {"byte%03d" % b for b in controls} | {"ratio31"}
+
+
 def test_meter_missing_file_exits_nonzero(capsys):
     code, out, err = run(["--tokenizer", "heuristic", fx("nope.txt")], capsys)
     assert code == 2

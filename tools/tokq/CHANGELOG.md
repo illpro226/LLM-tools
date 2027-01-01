@@ -1,5 +1,11 @@
 # tokq Changelog
 
+- 2026-12-31: v0.2.2 — faster binary check, same output. Deciding whether a
+  file is binary ran a Python loop over up to 8 KB of it, which was about 80%
+  of `dir` on a 12,000-file tree. `bytes.translate` now does it: that tree
+  went from 2085 to 376 ms on Linux, and `dir .` on this repo from 254 to
+  189 ms on Windows (`experiments/tokq-blood/RESULTS.md`). 1 new test pins
+  the rule for every byte value and at the 30% limit (41 total).
 - 2026-10-29: v0.2.1 — range checks and an honest max line.
   **`lint --budget 0` disabled the gate**, because 0 doubled as "unset". The
   gate is now off only when `--budget` is absent, and `--budget 0` fails any
