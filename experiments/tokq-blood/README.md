@@ -1,9 +1,9 @@
 # tokq in Blood (experiment)
 
-A port of [`tools/tokq/tokq.py`](../../tools/tokq/tokq.py) v0.2.1 to
+A port of [`tools/tokq/tokq.py`](../../tools/tokq/tokq.py) v0.2.2 to
 [Blood](https://github.com/anomalyco/blood), made to see whether it performs
-better. It is not a suite tool: nothing here is on PATH, and `tools/tokq/` is
-unchanged and stays the real one. Results: [RESULTS.md](RESULTS.md).
+better. It is not a suite tool: nothing here is on PATH, and `tools/tokq/`
+stays the real one. Results: [RESULTS.md](RESULTS.md).
 
 It covers all three modes (meter with files and stdin, `dir`, `lint`) with every
 option, exit code, message and help text. It leaves out **tiktoken**: only the
@@ -61,4 +61,4 @@ binary started through `wsl.exe`.
 | `src/lint.blood` | the lint rules |
 | `src/pytext.blood` | Python's `int()`, `repr()` and undecodable-name rules |
 | `tests/` | the pytest shim, binary-only tests, the byte comparison |
-| `bench/` | both benchmarks; `whatif_tokq.py` is Python with a faster binary check |
+| `bench/` | both benchmarks |

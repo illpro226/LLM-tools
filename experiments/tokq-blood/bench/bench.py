@@ -7,7 +7,6 @@ Copies the tools and builds the test data under DIR (default: a temporary
 directory, which should be on a Linux filesystem, not /mnt/*). For each case it
 checks that the programs print the same bytes, warms up, then times them
 interleaved. Times include process start; the first two rows show that floor.
-`python*` is whatif_tokq.py: the same Python with a faster binary check.
 """
 
 import argparse
@@ -92,8 +91,7 @@ def main():
         tool_dir = os.path.join(work, "tool")
         os.makedirs(tool_dir)
         shutil.copy(os.path.join(REPO, "tools", "tokq", "tokq.py"), tool_dir)
-        shutil.copy(os.path.join(HERE, "whatif_tokq.py"), tool_dir)
-        os.environ.update(TOKQ_DIR=tool_dir, PYTHONDONTWRITEBYTECODE="1")
+        os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
         os.environ.pop("TOKQ_TOKENIZER", None)
         local_bin = os.path.join(work, "tokq")
         shutil.copy(binary, local_bin)
@@ -109,7 +107,6 @@ def main():
 
         programs = [
             ("python", [sys.executable, os.path.join(tool_dir, "tokq.py")]),
-            ("python*", [sys.executable, os.path.join(tool_dir, "whatif_tokq.py")]),
             ("blood", [local_bin]),
         ]
         null = os.devnull

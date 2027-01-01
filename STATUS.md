@@ -34,7 +34,8 @@ the suite.
 - **2026-12-31 experiment:** `experiments/tokq-blood/` is tokq ported to the Blood
   language, same output. It is much faster on Linux, slower on Windows through
   `wsl.exe`; its `RESULTS.md` recommends not porting. Not a suite tool, not on
-  PATH, not in `test_all.py`; `tools/tokq/` is unchanged.
+  PATH, not in `test_all.py`. It led to tokq v0.2.2, whose binary check is
+  faster (`dir .` here: 254 to 189 ms on Windows).
 - **2026-12-22 review:** `hooks/llm-tools-guard.py` had missed the 2026-10-28
   grep `-c`/`-l`/`-L`/`-q` allowance, which went only to the installed copy;
   it is back, and the hook's cases now run in `test_all.py`. structo reads

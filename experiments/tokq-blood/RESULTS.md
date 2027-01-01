@@ -3,6 +3,9 @@
 Measured 2026-12-31 with Blood 0.0.29, Python 3.12.3 (Linux) and 3.14.3 (Windows),
 on a 16-thread Windows 11 PC with Ubuntu 24.04 under WSL 2.
 
+**Update, same day:** tokq v0.2.2 now has the faster binary check, so the `python*`
+columns below are roughly today's tokq, and the `python` columns are v0.2.1.
+
 ## Recommendation
 
 **Don't port tokq.** On Linux the Blood binary is 6 to 41 times faster and its output
@@ -11,9 +14,8 @@ is the same. On Windows, where this suite is used from, it has to start through
 file and 3 to 5 times for a folder.
 
 Most of Python's avoidable time in `dir` is one loop. Replacing it with a built-in
-`bytes` method makes `dir` on a 12,000-file tree 5.5 times faster on Linux, and cuts
-`dir .` on this repo by a quarter on Windows, without a new language. That fix is not
-made here.
+`bytes` method made `dir` on a 12,000-file tree 5.5 times faster on Linux, and cuts
+`dir .` on this repo by a quarter on Windows, without a new language.
 
 Blood would be worth another look if the suite were mainly used on Linux, where
 saving 25 ms or more on every call adds up, or once its Windows support is stable. A
@@ -24,7 +26,7 @@ compatibility, so a port would need upkeep with each release.
 
 Median of 30 runs each, interleaved, after 3 warm-ups, on a Linux filesystem. Times
 include process start. Outputs were checked to be identical first. `python*` is
-tokq.py with only its binary check changed ([`whatif_tokq.py`](bench/whatif_tokq.py)).
+tokq.py with only its binary check changed (the change v0.2.2 made).
 
 | Case | python ms (IQR) | python* ms (IQR) | blood ms (IQR) | blood vs python | blood vs python* |
 |---|---:|---:|---:|---:|---:|
@@ -69,8 +71,8 @@ running yet, the first call also has to boot it; that wasn't measured.
 
 ## What comes from the algorithm, not the language
 
-- **The binary check.** `_looks_binary` runs a Python generator over up to 8 KB of
-  every file. It is about 80% of `dir` on the large tree and 40% of `lint`.
+- **The binary check.** In v0.2.1 `_looks_binary` ran a Python generator over up to
+  8 KB of every file. It was about 80% of `dir` on the large tree and 40% of `lint`.
   `bytes.translate` gives the same answer in C.
 - **Reading stdin.** Python reads all of stdin into memory and then uses its length
   and first 8 KB. The port counts as it reads, which explains the memory gap and some
@@ -86,8 +88,8 @@ loop in `lint`, where no faster pure-Python version was found.
 
 | Check | Passed | Failed | Not applicable |
 |---|---:|---:|---:|
-| tokq's 40 tests, Python tool | 39 | 0 | 1 (tiktoken not installed) |
-| the same tests, unedited, Blood binary | 36 | 0 | 4 |
+| tokq's 41 tests (v0.2.2), Python tool | 40 | 0 | 1 (tiktoken not installed) |
+| the same tests, unedited, Blood binary | 37 | 0 | 4 |
 | command-line versions of those tests (`test_binary.py`) | 6 | 0 | 0 |
 | unit tests inside the port (`blood test`) | 8 | 0 | 0 |
 | byte comparison (`compare.py`) | 5,396 | 0 | 0 |

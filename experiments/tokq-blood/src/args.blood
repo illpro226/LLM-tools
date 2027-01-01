@@ -186,7 +186,7 @@ priv fn apply(spec: Spec, at: u64, value: [u8], mut p: Parsed) fails { Stop } {
             text.push(spec.about)
             fail Stop.Print { text }
         },
-        .Version => fail Stop.Print { text: "tokq 0.2.1\n" },
+        .Version => fail Stop.Print { text: "tokq 0.2.2\n" },
         .Tokenizer => {
             let known = std.bytes.eq(value, "auto") || std.bytes.eq(value, "tiktoken") || std.bytes.eq(value, "heuristic")
             if !known {

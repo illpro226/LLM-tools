@@ -6,8 +6,7 @@ Linux binary started through wsl.exe, both on the repo at its Windows path.
 
 Run it from Windows, with WSL already started: the first wsl.exe call after WSL
 has shut down also boots it, which this doesn't measure. From Git Bash, set
-MSYS_NO_PATHCONV=1, or it rewrites the binary's path. `python*` is whatif_tokq.py:
-the same Python with a faster binary check.
+MSYS_NO_PATHCONV=1, or it rewrites the binary's path.
 """
 
 import argparse
@@ -27,10 +26,9 @@ def main():
     ap.add_argument("binary", help="path inside WSL, for example /home/me/tokq")
     ap.add_argument("--runs", type=int, default=20)
     args = ap.parse_args()
-    os.environ.update(PYTHONDONTWRITEBYTECODE="1", TOKQ_DIR=os.path.join(REPO, "tools", "tokq"))
+    os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     programs = [
         ("Windows python", [sys.executable, os.path.join(REPO, "tools", "tokq", "tokq.py")]),
-        ("Windows python*", [sys.executable, os.path.join(HERE, "whatif_tokq.py")]),
         ("wsl.exe + blood", ["wsl.exe", "-e", args.binary]),
     ]
     cases = [

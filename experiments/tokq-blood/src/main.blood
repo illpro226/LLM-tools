@@ -1,4 +1,4 @@
-/// tokq: token cost meter and context linter. A port of `tools/tokq/tokq.py` v0.2.1 with only the
+/// tokq: token cost meter and context linter. A port of `tools/tokq/tokq.py` v0.2.2 with only the
 /// bytes/3.7 estimator.
 namespace tokq
 
