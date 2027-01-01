@@ -1,6 +1,6 @@
 # STATUS — LLM-tools
 
-Last updated: 2026-12-22
+Last updated: 2026-12-31
 
 Written to be read by an agent starting cold. Keep it under a screen. Each
 tool's own `tools/<name>/STATUS.md` is the authority on that tool — this file is
@@ -31,6 +31,10 @@ the suite.
   result in one screen: nine tools, `mcp/`, `conformance/` and the guard hook
   (12 suites; counts live in each `STATUS.md`). Run 2026-12-22: all pass, 41s
   (structo's two memory tests are most of it).
+- **2026-12-31 experiment:** `experiments/tokq-blood/` is tokq ported to the Blood
+  language, same output. It is much faster on Linux, slower on Windows through
+  `wsl.exe`; its `RESULTS.md` recommends not porting. Not a suite tool, not on
+  PATH, not in `test_all.py`; `tools/tokq/` is unchanged.
 - **2026-12-22 review:** `hooks/llm-tools-guard.py` had missed the 2026-10-28
   grep `-c`/`-l`/`-L`/`-q` allowance, which went only to the installed copy;
   it is back, and the hook's cases now run in `test_all.py`. structo reads
