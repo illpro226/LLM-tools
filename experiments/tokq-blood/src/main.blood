@@ -1,0 +1,306 @@
+/// tokq: token cost meter and context linter. A port of `tools/tokq/tokq.py` v0.2.1 with only the
+/// bytes/3.7 estimator.
+namespace tokq
+
+priv const HEADER: str = "# estimator: heuristic (bytes/3.7)\n"
+
+priv struct Row {
+    tokens: u64,
+    text: str,
+}
+
+priv struct Entry {
+    tokens: u64,
+    name: Vec<u8>,
+}
+
+priv struct Found {
+    path: str,
+    tokens: u64,
+    finding: tokq.lint.Finding,
+}
+
+priv struct Over {
+    path: str,
+    tokens: u64,
+}
+
+/// Writes one line to stderr at once; stdout is held back until the end, as Python's is in a pipe.
+priv fn warn(message: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(message)
+}
+
+priv fn push_line(mut out: std.bytes.Bytes, line: str) {
+    out.push_str(line)
+    out.push_byte('\n')
+}
+
+/// Rows as `tokens  text`, the token column right-aligned.
+priv fn format_rows(rows: [Row]) -> Vec<str> {
+    let heaviest: u64 = 0
+    for r in rows { heaviest = std.num.max(heaviest, r.tokens) }
+    let digits = ""
+    digits.push_u64(heaviest)
+    let lines: Vec<str> = Vec.with_capacity(rows.len())
+    for r in rows {
+        let line = tokq.pytext.pad_left(r.tokens, digits.len())
+        line.push("  ")
+        line.push(r.text)
+        lines.push(line)
+    }
+    lines
+}
+
+/// Prints `lines`, eliding rows to fit roughly `cap` tokens. The last `keep_tail` lines are the
+/// summary and always print.
+priv fn emit(lines: [str], cap: tokq.pytext.Int, keep_tail: u64, mut out: std.bytes.Bytes) {
+    let split = lines.len() - keep_tail
+    let shown = split
+    if cap.value > 0 {
+        let budget = cap.value.to_u64().saturating_mul(4)
+        let used: u64 = 0
+        for i in split..lines.len() { used += tokq.pytext.char_len(lines[i]) + 1 }
+        for i in 0..split {
+            used += tokq.pytext.char_len(lines[i]) + 1
+            if used > budget && i + 1 < split {
+                shown = i
+                break
+            }
+        }
+    }
+    for i in 0..shown { push_line(mut out, lines[i]) }
+    if shown < split {
+        push_line(mut out, "(\u{2026} ${split - shown} more lines elided for --max-tokens ${cap.text})")
+    }
+    for i in split..lines.len() { push_line(mut out, lines[i]) }
+}
+
+/// Counts stdin, keeping only the bytes the binary check needs.
+priv fn meter_stdin() -> tokq.files.Metered needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let probe = std.bytes.Bytes.new()
+    let chunk = std.bytes.Bytes.new()
+    let size: u64 = 0
+    loop {
+        chunk.clear()
+        let got = std.sys.Stdio.read_in(mut chunk)?
+        if got == 0 { break }
+        size += got
+        if probe.len() < tokq.files.PROBE_BYTES {
+            let more = std.num.min(tokq.files.PROBE_BYTES - probe.len(), got)
+            probe.push_bytes(chunk.view_of()[0..more])
+        }
+    }
+    tokq.files.Metered { size, tokens: tokq.files.tokens_of(size), binary: tokq.files.looks_binary(probe) }
+}
+
+priv fn run_meter(p: tokq.args.Parsed, mut out: std.bytes.Bytes) -> u8 needs { std.sys.Stdio, std.os.Libc } {
+    out.push_str(HEADER)
+    let rows: Vec<Row> = []
+    let total: u64 = 0
+    let status: u8 = 0
+    let buf = std.bytes.Bytes.new()
+    for path in p.paths {
+        let is_stdin = std.bytes.eq(path, "-")
+        let name = if is_stdin { "(stdin)" } else { tokq.pytext.show(path) }
+        if !is_stdin && tokq.files.is_dir(path) {
+            warn("tokq: $name is a directory (use `tokq dir $name`)")
+            status = 2
+            continue
+        }
+        let m: tokq.files.Metered = try {
+            if is_stdin { meter_stdin()? } else { tokq.files.meter(path, tokq.files.PROBE_BYTES, mut buf)? }
+        } catch {
+            std.os.Errno { code } => {
+                warn("tokq: $name: ${(std.os.Errno { code }).message()}")
+                status = 2
+                continue
+            },
+            std.sys.IoError { kind, .. } => {
+                warn("tokq: $name: ${kind.message()}")
+                status = 2
+                continue
+            },
+        }
+        if m.binary { name.push("  [binary: size-based estimate]") }
+        total += m.tokens
+        rows.push(Row { tokens: m.tokens, text: name })
+    }
+    let n = rows.len()
+    let noun = if n == 1 { "file" } else { "files" }
+    rows.push(Row { tokens: total, text: "total ($n $noun)" })
+    emit(format_rows(rows), p.max_tokens, 1, mut out)
+    status
+}
+
+priv fn run_dir(p: tokq.args.Parsed, mut out: std.bytes.Bytes) -> u8 needs { std.os.Libc } {
+    let root = p.paths[0].view_of()
+    let tree = tokq.files.walk(root)
+    let total: u64 = 0
+    let counted: u64 = 0
+    let dir_tokens: Vec<u64> = Vec.filled(tree.dirs.len(), 0)
+    let dir_used: Vec<bool> = Vec.filled(tree.dirs.len(), false)
+    let entries: Vec<Entry> = Vec.with_capacity(tree.files.len() + tree.dirs.len())
+    let path = std.bytes.Bytes.new()
+    let buf = std.bytes.Bytes.new()
+    for f in tree.files {
+        tokq.files.join(root, f.rel, mut path)
+        let read: Option<tokq.files.Metered> = try tokq.files.meter(path, tokq.files.PROBE_BYTES, mut buf)
+        let .Some(m) = read else { continue }
+        counted += 1
+        total += m.tokens
+        dir_tokens[f.dir] += m.tokens
+        dir_used[f.dir] = true
+        let name = tokq.pytext.key_of(f.rel)
+        if m.binary { name.push_bytes("  [binary]") }
+        entries.push(Entry { tokens: m.tokens, name })
+    }
+    // Children come after their parents, so one pass from the end rolls every total up.
+    let at = tree.dirs.len()
+    while at > 1 {
+        at -= 1
+        if dir_used[at] {
+            let parent = tree.dirs[at].parent
+            dir_tokens[parent] += dir_tokens[at]
+            dir_used[parent] = true
+            entries.push(Entry { tokens: dir_tokens[at], name: tokq.pytext.key_of(tree.dirs[at].rel) })
+        }
+    }
+
+    out.push_str(HEADER)
+    push_line(mut out, "# ${tokq.pytext.show(root)}: $total tokens across $counted files")
+    entries.sort_by { a, b =>
+        if a.tokens == b.tokens { std.bytes.cmp(a.name, b.name) } else { b.tokens.cmp(a.tokens) }
+    }
+    let shown = std.num.min(entries.len(), p.top.value.to_u64())
+    let rows: Vec<Row> = Vec.with_capacity(shown)
+    for i in 0..shown {
+        let tokens = entries[i].tokens
+        let pct = if total > 0 { 100.0 * tokens.to_f64() / total.to_f64() } else { 0.0 }
+        rows.push(Row { tokens, text: "${tokq.pytext.percent(pct)}%  ${tokq.pytext.show_key(entries[i].name)}" })
+    }
+    let lines: Vec<str> = if entries.is_empty() { ["(empty)"] } else { format_rows(rows) }
+    let hidden = entries.len() - shown
+    if hidden > 0 { lines.push("(+$hidden more paths; use --top N)") }
+    emit(lines, p.max_tokens, if hidden > 0 { 1 } else { 0 }, mut out)
+    0
+}
+
+/// `path.rstrip("/\\")`
+priv fn strip_slashes(path: [u8]) -> [u8] {
+    let end = path.len()
+    while end > 0 && (path[end - 1] == '/' || path[end - 1] == '\\') { end -= 1 }
+    path[0..end]
+}
+
+priv fn run_lint(p: tokq.args.Parsed, mut out: std.bytes.Bytes) -> u8 needs { std.sys.Stdio, std.os.Libc } {
+    out.push_str(HEADER)
+    let found: Vec<Found> = []
+    let over: Vec<Over> = []
+    let grand_total: u64 = 0
+    let failed = false
+    let buf = std.bytes.Bytes.new()
+    for path in p.paths {
+        let here: u64 = 0
+        if tokq.files.is_dir(path) {
+            let base = strip_slashes(path).to_vec()
+            base.push('/')
+            let full = std.bytes.Bytes.new()
+            let tree = tokq.files.walk(path)
+            for f in tree.files {
+                tokq.files.join(base, f.rel, mut full)
+                let read: Option<tokq.files.Metered> = try tokq.files.meter(full, tokq.lint.SAMPLE_BYTES, mut buf)
+                let .Some(m) = read else { continue }
+                here += m.tokens
+                if tokq.lint.check(full, m, buf, p.threshold) is .Some(finding) {
+                    found.push(Found { path: tokq.pytext.show(full), tokens: m.tokens, finding })
+                }
+            }
+            if here.to_i64() > p.threshold.value {
+                found.push(Found {
+                    path: tokq.pytext.show(base),
+                    tokens: here,
+                    finding: tokq.lint.Finding {
+                        rule: "BIG-DIR",
+                        message: "directory totals $here tokens > threshold ${p.threshold.text}",
+                        suggestion: "use `repomap` for an outline instead of reading through it",
+                    },
+                })
+            }
+        } else {
+            let m: tokq.files.Metered = try { tokq.files.meter(path, tokq.lint.SAMPLE_BYTES, mut buf)? } catch {
+                e => {
+                    warn("tokq: ${tokq.pytext.show(path)}: ${e.message()}")
+                    failed = true
+                    continue
+                },
+            }
+            here = m.tokens
+            if tokq.lint.check(path, m, buf, p.threshold) is .Some(finding) {
+                found.push(Found { path: tokq.pytext.show(path), tokens: m.tokens, finding })
+            }
+        }
+        grand_total += here
+        if p.budget is .Some(limit) {
+            if here.to_i64() > limit.value { over.push(Over { path: tokq.pytext.show(path), tokens: here }) }
+        }
+    }
+
+    let lines: Vec<str> = []
+    for f in found {
+        let line = ""
+        line.push_pad_end(f.finding.rule, 12, std.text.Char(32))
+        line.push(" ${f.path}  (${f.tokens} tokens) \u{2014} ${f.finding.message}; ${f.finding.suggestion}")
+        lines.push(line)
+    }
+    let n = found.len()
+    let plural = if n == 1 { "" } else { "s" }
+    lines.push("$n finding$plural; total $grand_total tokens")
+    let limit = match p.budget { .Some(b) => b.text.clone(), .None => "" }
+    for o in over { lines.push("BUDGET EXCEEDED: ${o.path} is ${o.tokens} tokens > budget $limit") }
+    emit(lines, p.max_tokens, 1 + over.len(), mut out)
+    if failed { 2 } else if over.is_empty() { 0 } else { 1 }
+}
+
+/// Runs one mode, collecting stdout in `out`; returns the exit code.
+priv fn run(mut out: std.bytes.Bytes) -> u8 needs { std.sys.Env, std.sys.Stdio, std.os.Libc } {
+    let argv = std.os.args_bytes()
+    let is_dir = if argv.is_empty() { false } else { std.bytes.eq(argv[0], "dir") }
+    let is_lint = if argv.is_empty() { false } else { std.bytes.eq(argv[0], "lint") }
+    let spec = if is_dir { tokq.args.dir_spec() } else if is_lint { tokq.args.lint_spec() } else { tokq.args.meter_spec() }
+    let skip: u64 = if is_dir || is_lint { 1 } else { 0 }
+    let fallback = std.sys.Env.var("TOKQ_TOKENIZER") ?? "auto"
+    let p: tokq.args.Parsed = try { tokq.args.parse(spec, argv.view_of()[skip..argv.len()], fallback)? } catch {
+        tokq.args.Stop.Print { text } => {
+            out.push_str(text)
+            return 0
+        },
+        tokq.args.Stop.Bad { message } => {
+            warn("${spec.usage}${spec.prog}: error: $message")
+            return 2
+        },
+    }
+    if is_dir && !tokq.files.is_dir(p.paths[0]) {
+        warn("tokq: ${tokq.pytext.show(p.paths[0])}: not a directory")
+        return 2
+    }
+    // Python says this when tiktoken can't be imported; this port never has it.
+    if std.bytes.eq(p.tokenizer, "tiktoken") {
+        warn("tokq: --tokenizer tiktoken requested but tiktoken is not importable")
+        return 1
+    }
+    if is_dir { run_dir(p, mut out) } else if is_lint { run_lint(p, mut out) } else { run_meter(p, mut out) }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.os.Libc } {
+    let out = std.bytes.Bytes.new()
+    let code = run(mut out)
+    try {
+        std.sys.Stdio.write_out_no_sigpipe(out)?
+        code
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            warn("tokq: stdout: ${kind.message()}")
+            120
+        },
+    }
+}

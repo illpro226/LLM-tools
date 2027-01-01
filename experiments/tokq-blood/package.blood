@@ -1,0 +1,6 @@
+Package {
+    name: "tokq"
+    version: "0.2.1"
+    entry: "tokq.main"
+    ffi: Ffi {}
+}

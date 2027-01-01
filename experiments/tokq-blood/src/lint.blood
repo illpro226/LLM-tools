@@ -1,0 +1,168 @@
+/// The lint rules: the first that matches a file wins.
+namespace tokq.lint
+
+pub const SAMPLE_BYTES: u64 = 65536
+priv const LONG_LINE_MAX: u64 = 500
+priv const LONG_LINE_AVG: u64 = 200
+priv const ENTROPY_BITS: f64 = 5.5
+priv const ENTROPY_MIN_SIZE: u64 = 1024
+
+priv const LOCKFILES: [str; 13] = [
+    "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "npm-shrinkwrap.json", "Cargo.lock", "poetry.lock",
+    "Pipfile.lock", "uv.lock", "composer.lock", "Gemfile.lock", "go.sum", "flake.lock", "packages.lock.json",
+]
+
+priv const DATA_EXTS: [str; 10] = [
+    ".json", ".jsonl", ".ndjson", ".yaml", ".yml", ".csv", ".tsv", ".xml", ".log", ".toml",
+]
+
+priv const MINIFIED: [str; 4] = [".min.js", ".min.css", ".min.mjs", ".bundle.js"]
+
+pub struct Finding {
+    rule: str,
+    message: str,
+    suggestion: str,
+}
+
+priv fn finding(rule: str, message: str, suggestion: str) -> Option<Finding> {
+    .Some(Finding { rule: rule.clone(), message: message.clone(), suggestion: suggestion.clone() })
+}
+
+/// What `bytes.splitlines()` finds: lines end at LF, CR or CRLF.
+@derive(Copy)
+pub struct Lines {
+    count: u64,
+    longest: u64,
+    last: u64,
+}
+
+pub fn measure_lines(d: [u8]) -> Lines {
+    let r = Lines { count: 0, longest: 0, last: 0 }
+    let at: u64 = 0
+    while at < d.len() {
+        let end = std.bytes.find_byte2(d, at, d.len(), '\n', '\r')
+        r.count += 1
+        r.last = end - at
+        if r.last > r.longest { r.longest = r.last }
+        at = end + 1
+        if at < d.len() && d[end] == '\r' && d[at] == '\n' { at += 1 }
+    }
+    if r.count == 0 { r.count = 1 }
+    r
+}
+
+/// Shannon entropy in bits per byte, added up as Python's `sum()` does (compensated).
+pub fn entropy(d: [u8]) -> f64 {
+    if d.is_empty() { return 0.0 }
+    let counts: [u64; 256] = [0; 256]
+    for b in d { counts[b.to_u64()] += 1 }
+    let n = d.len().to_f64()
+    let sum: f64 = 0.0
+    let lost: f64 = 0.0
+    for c in counts {
+        if c > 0 {
+            let p = c.to_f64() / n
+            let x = p * std.f64.log2(p)
+            let t = sum + x
+            // Every term is <= 0, so the larger magnitude is the smaller number.
+            lost += if sum <= x { (sum - t) + x } else { (x - t) + sum }
+            sum = t
+        }
+    }
+    0.0 - (sum + lost)
+}
+
+priv fn basename(path: [u8]) -> [u8] {
+    match std.bytes.rfind_byte(path, '/') {
+        .Some(i) => path[i + 1..path.len()],
+        .None => path,
+    }
+}
+
+/// Whether `os.path.splitext(name)[1].lower()` is a data extension. Leading dots don't start one.
+priv fn is_data(name: [u8]) -> bool {
+    let .Some(dot) = std.bytes.rfind_byte(name, '.') else { return false }
+    let lead: u64 = 0
+    while lead < name.len() && name[lead] == '.' { lead += 1 }
+    if dot < lead { return false }
+    for e in DATA_EXTS {
+        if name.len() - dot == e.len() && std.bytes.eq_ignore_ascii_case(name, dot, name.len(), e) { return true }
+    }
+    false
+}
+
+/// Checks one file whose first bytes are in `sample`.
+pub fn check(path: [u8], m: tokq.files.Metered, sample: [u8], threshold: tokq.pytext.Int) -> Option<Finding> {
+    if m.binary { return finding("BINARY", "binary content", "do not read into context") }
+    let name = basename(path)
+    for l in LOCKFILES {
+        if std.bytes.eq(name, l) {
+            return finding("LOCKFILE", "generated lockfile", "skip it, or `structo` if you need its shape")
+        }
+    }
+    let skip_it = "skip it: generated, near-zero signal per token"
+    for s in MINIFIED {
+        if std.bytes.ends_with(name, s) { return finding("MINIFIED", "minified/bundled (by name)", skip_it) }
+    }
+
+    let lines = measure_lines(sample)
+    if lines.longest > LONG_LINE_MAX && sample.len() > LONG_LINE_AVG * lines.count {
+        let final_byte = sample[sample.len() - 1]
+        // The longest line is the last one, and the sample cut it off.
+        let open = m.size > sample.len() && lines.last == lines.longest && final_byte != '\n' && final_byte != '\r'
+        let message = if open {
+            "minified/bundled (max line >=${lines.longest} bytes; first ${SAMPLE_BYTES / 1024} KB sampled)"
+        } else {
+            "minified/bundled (max line ${lines.longest} bytes)"
+        }
+        return finding("MINIFIED", message, skip_it)
+    }
+
+    if m.size >= ENTROPY_MIN_SIZE {
+        let bits = entropy(sample)
+        if bits > ENTROPY_BITS {
+            let shown = std.text.fmt_f64_fixed_ties_even(bits, 1)
+            return finding(
+                "HIGH-ENTROPY", "high-entropy content ($shown bits/byte; packed or encoded)",
+                "skip it, or `structo` if it is structured data",
+            )
+        }
+    }
+
+    if m.tokens.to_i64() > threshold.value {
+        let limit = "(${m.tokens} tokens > threshold ${threshold.text})"
+        if is_data(name) {
+            return finding(
+                "BIG-DATA", "large data file $limit", "use `structo` for its schema/shape instead of reading it",
+            )
+        }
+        return finding(
+            "BIG-FILE", "large source file $limit", "use `xread` for targeted excerpts instead of reading it",
+        )
+    }
+    .None
+}
+
+test "lines split like bytes.splitlines" {
+    let a = measure_lines("ab\r\ncdef\rg\n\n")
+    assert a.count == 4
+    assert a.longest == 4
+    assert a.last == 0
+    assert measure_lines("").count == 1
+    assert measure_lines("\n").count == 1
+    assert measure_lines("a\nbcd").last == 3
+}
+
+test "entropy of simple mixes" {
+    assert entropy("aaaa") == 0.0
+    assert entropy("abababab") == 1.0
+    assert entropy("abcdabcd") == 2.0
+}
+
+test "data extensions" {
+    assert is_data("a.JSON")
+    assert is_data("..a.yml")
+    assert !is_data(".json")
+    assert !is_data("json")
+    assert !is_data("a.json.py")
+}

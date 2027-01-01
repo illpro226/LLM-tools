@@ -1,0 +1,404 @@
+/// The command line, parsed by the rules of Python 3.12's `argparse`: option abbreviations,
+/// `--opt=value`, `--`, and the same order of errors with the same wording.
+///
+/// Help and usage are argparse's text for an 80-column terminal. argparse re-wraps it to
+/// `$COLUMNS`; this doesn't.
+namespace tokq.args
+
+pub const DEFAULT_MAX_TOKENS: i64 = 2000
+pub const DEFAULT_THRESHOLD: i64 = 4000
+pub const DEFAULT_TOP: i64 = 40
+
+@derive(Copy, Eq)
+pub enum Dest { Help, Version, Tokenizer, MaxTokens, Top, Threshold, Budget }
+
+pub struct Flag {
+    name: str,
+    dest: Dest,
+}
+
+/// One of the three command lines: `tokq`, `tokq dir`, `tokq lint`.
+pub struct Spec {
+    prog: str,
+    usage: str,
+    about: str,
+    /// In argparse's registration order, which ambiguity errors list.
+    flags: Vec<Flag>,
+    positional: str,
+    many: bool,
+}
+
+pub struct Parsed {
+    paths: Vec<Vec<u8>>,
+    tokenizer: Vec<u8>,
+    max_tokens: tokq.pytext.Int,
+    top: tokq.pytext.Int,
+    threshold: tokq.pytext.Int,
+    budget: Option<tokq.pytext.Int>,
+}
+
+/// Why parsing ended the program.
+pub enum Stop {
+    /// `--help` or `--version`: print and exit 0.
+    Print { text: str },
+    /// A usage error: exit 2.
+    Bad { message: str },
+}
+
+/// One word of the command line, classified before anything is consumed.
+pub enum Word {
+    Plain,
+    Dashes,
+    Unknown,
+    Option { at: u64, sep: bool, explicit: Option<Vec<u8>> },
+}
+
+priv fn flag(name: str, dest: Dest) -> Flag {
+    Flag { name: name.clone(), dest }
+}
+
+priv fn common(move flags: Vec<Flag>) -> Vec<Flag> {
+    flags.push(flag("--tokenizer", .Tokenizer))
+    flags.push(flag("--max-tokens", .MaxTokens))
+    flags.push(flag("--version", .Version))
+    flags
+}
+
+pub fn meter_spec() -> Spec {
+    Spec {
+        prog: "tokq",
+        usage: METER_USAGE,
+        about: METER_ABOUT,
+        flags: common([flag("-h", .Help), flag("--help", .Help)]),
+        positional: "FILE",
+        many: true,
+    }
+}
+
+pub fn dir_spec() -> Spec {
+    Spec {
+        prog: "tokq dir",
+        usage: DIR_USAGE,
+        about: DIR_ABOUT,
+        flags: common([flag("-h", .Help), flag("--help", .Help), flag("--top", .Top)]),
+        positional: "path",
+        many: false,
+    }
+}
+
+pub fn lint_spec() -> Spec {
+    Spec {
+        prog: "tokq lint",
+        usage: LINT_USAGE,
+        about: LINT_ABOUT,
+        flags: common([
+            flag("-h", .Help), flag("--help", .Help), flag("--threshold", .Threshold), flag("--budget", .Budget),
+        ]),
+        positional: "PATH",
+        many: true,
+    }
+}
+
+priv fn takes_value(d: Dest) -> bool {
+    !(d is .Help | .Version)
+}
+
+/// How errors name an option: every spelling, joined by `/`.
+priv fn spelling(spec: Spec, at: u64) -> str {
+    if spec.flags[at].dest == Dest.Help { "-h/--help" } else { spec.flags[at].name.clone() }
+}
+
+priv fn bad(message: str) -> Stop {
+    Stop.Bad { message: message.clone() }
+}
+
+priv fn find_flag(spec: Spec, name: [u8]) -> Option<u64> {
+    for i in 0..spec.flags.len() {
+        if std.bytes.eq(spec.flags[i].name, name) { return .Some(i) }
+    }
+    .None
+}
+
+/// argparse's `^-\d+$|^-\d*\.\d+$`, for a word known to start with `-`.
+priv fn is_negative_number(w: [u8]) -> bool {
+    let dots: u64 = 0
+    for i in 1..w.len() {
+        if w[i] == '.' {
+            dots += 1
+        } else if w[i] < '0' || w[i] > '9' {
+            return false
+        }
+    }
+    w.len() > 1 && dots <= 1 && w[w.len() - 1] != '.'
+}
+
+priv fn classify(spec: Spec, w: [u8]) -> Word fails { Stop } {
+    if w.len() < 2 || w[0] != '-' { return .Plain }
+    if find_flag(spec, w) is .Some(at) { return Word.Option { at, sep: false, explicit: .None } }
+
+    let eq = std.bytes.find_byte(w, 0, w.len(), '=')
+    let has_eq = eq < w.len()
+    let head = w[0..eq]
+    let value: Option<Vec<u8>> = if has_eq { .Some(w[eq + 1..w.len()].to_vec()) } else { .None }
+    if has_eq {
+        if find_flag(spec, head) is .Some(at) {
+            return Word.Option { at, sep: true, explicit: value }
+        }
+    }
+
+    if w[1] == '-' {
+        let hits: Vec<u64> = []
+        for i in 0..spec.flags.len() {
+            if std.bytes.starts_with(spec.flags[i].name, head) { hits.push(i) }
+        }
+        if hits.len() > 1 {
+            let names: Vec<str> = []
+            for i in hits { names.push(spec.flags[i].name.clone()) }
+            let shown = tokq.pytext.show(w)
+            fail bad("ambiguous option: $shown could match ${std.text.join(names, ", ")}")
+        }
+        if hits.len() == 1 { return Word.Option { at: hits[0], sep: has_eq, explicit: value } }
+    } else if find_flag(spec, w[0..2]) is .Some(at) {
+        // `-hx`: a short option with the rest of the word glued on.
+        return Word.Option { at, sep: false, explicit: .Some(w[2..w.len()].to_vec()) }
+    }
+
+    if is_negative_number(w) || std.bytes.count_byte(w, ' ') > 0 { return .Plain }
+    .Unknown
+}
+
+priv fn int_value(name: str, kind: str, raw: [u8], min: Option<i64>) -> tokq.pytext.Int fails { Stop } {
+    let .Some(n) = tokq.pytext.parse_int(raw) else {
+        fail bad("argument $name: invalid $kind value: ${tokq.pytext.repr(raw)}")
+    }
+    if min is .Some(lo) {
+        if n.value < lo { fail bad("argument $name: must be >= $lo") }
+    }
+    n
+}
+
+priv fn apply(spec: Spec, at: u64, value: [u8], mut p: Parsed) fails { Stop } {
+    let name = spec.flags[at].name.clone()
+    match spec.flags[at].dest {
+        .Help => {
+            let text = spec.usage.clone()
+            text.push("\n")
+            text.push(spec.about)
+            fail Stop.Print { text }
+        },
+        .Version => fail Stop.Print { text: "tokq 0.2.1\n" },
+        .Tokenizer => {
+            let known = std.bytes.eq(value, "auto") || std.bytes.eq(value, "tiktoken") || std.bytes.eq(value, "heuristic")
+            if !known {
+                let shown = tokq.pytext.repr(value)
+                fail bad("argument $name: invalid choice: $shown (choose from 'auto', 'tiktoken', 'heuristic')")
+            }
+            p.tokenizer = value.to_vec()
+        },
+        .MaxTokens => { p.max_tokens = int_value(name, "check", value, .Some(0))? },
+        .Top => { p.top = int_value(name, "check", value, .Some(1))? },
+        .Budget => { p.budget = .Some(int_value(name, "check", value, .Some(0))?) },
+        .Threshold => { p.threshold = int_value(name, "int", value, .None)? },
+    }
+}
+
+/// Consumes the option at `start` and its value; returns the index after them.
+priv fn take_option(
+    spec: Spec, argv: [std.bytes.Bytes], words: [Word], start: u64, mut p: Parsed, mut extras: Vec<Vec<u8>>,
+) -> u64 fails { Stop } {
+    let (at, sep, explicit): (u64, bool, Option<Vec<u8>>) = match words[start] {
+        Word.Option { at, sep, explicit } => (at, sep, explicit.clone()),
+        _ => {
+            extras.push(argv[start].view_of().to_vec())
+            return start + 1
+        },
+    }
+    let valued = takes_value(spec.flags[at].dest)
+    let .Some(rest) = explicit else {
+        if !valued {
+            apply(spec, at, "", mut p)?
+            return start + 1
+        }
+        let next = start + 1
+        let has_value = if next < words.len() { words[next] is .Plain } else { false }
+        if !has_value { fail bad("argument ${spelling(spec, at)}: expected one argument") }
+        apply(spec, at, argv[next], mut p)?
+        return start + 2
+    }
+    if valued {
+        apply(spec, at, rest, mut p)?
+        return start + 1
+    }
+    // A flag that takes no value was given one. `-hh` is `-h -h`; anything else is an error.
+    if spec.flags[at].name == "-h" {
+        while !rest.is_empty() && !sep && rest[0] == 'h' {
+            rest = rest[1..rest.len()].to_vec()
+            if rest.is_empty() {
+                apply(spec, at, "", mut p)?
+            } else if rest[0] == '=' {
+                sep = true
+                rest = rest[1..rest.len()].to_vec()
+            }
+        }
+        if !rest.is_empty() && !sep && rest[0] != '-' { apply(spec, at, "", mut p)? }
+    }
+    fail bad("argument ${spelling(spec, at)}: ignored explicit argument ${tokq.pytext.repr(rest)}")
+}
+
+/// How many words from `start` the positional takes: argparse's `-*A[A-]*` or `-*A-*`.
+priv fn positional_run(spec: Spec, words: [Word], start: u64) -> u64 {
+    let i = start
+    while i < words.len() && words[i] is .Dashes { i += 1 }
+    if i >= words.len() || !(words[i] is .Plain) { return 0 }
+    i += 1
+    while i < words.len() && (words[i] is .Dashes || (spec.many && words[i] is .Plain)) { i += 1 }
+    i - start
+}
+
+priv fn take_positional(
+    spec: Spec, argv: [std.bytes.Bytes], words: [Word], start: u64, mut p: Parsed,
+) -> u64 {
+    if !p.paths.is_empty() { return start }
+    let run = positional_run(spec, words, start)
+    let dropped = false
+    for i in start..start + run {
+        if !dropped && std.bytes.eq(argv[i], "--") {
+            dropped = true
+        } else {
+            p.paths.push(argv[i].view_of().to_vec())
+        }
+    }
+    start + run
+}
+
+/// Parses `argv` (the words after the mode name). `tokenizer` is the default, from the environment.
+pub fn parse(spec: Spec, argv: [std.bytes.Bytes], tokenizer: [u8]) -> Parsed fails { Stop } {
+    let words: Vec<Word> = []
+    let options_end: u64 = 0
+    let literal = false
+    for w in argv {
+        if literal {
+            words.push(Word.Plain)
+        } else if std.bytes.eq(w, "--") {
+            words.push(Word.Dashes)
+            literal = true
+        } else {
+            let kind = classify(spec, w)?
+            let is_option = kind is .Unknown | .Option { .. }
+            words.push(move kind)
+            if is_option { options_end = words.len() }
+        }
+    }
+
+    let p = Parsed {
+        paths: [],
+        tokenizer: tokenizer.to_vec(),
+        max_tokens: tokq.pytext.Int.of(DEFAULT_MAX_TOKENS),
+        top: tokq.pytext.Int.of(DEFAULT_TOP),
+        threshold: tokq.pytext.Int.of(DEFAULT_THRESHOLD),
+        budget: .None,
+    }
+    let extras: Vec<Vec<u8>> = []
+    let at: u64 = 0
+    while at < options_end {
+        if words[at] is .Plain | .Dashes {
+            let after = take_positional(spec, argv, words, at, mut p)
+            if after > at {
+                at = after
+                continue
+            }
+            while words[at] is .Plain | .Dashes {
+                extras.push(argv[at].view_of().to_vec())
+                at += 1
+            }
+        }
+        at = take_option(spec, argv, words, at, mut p, mut extras)?
+    }
+    at = take_positional(spec, argv, words, at, mut p)
+    for i in at..argv.len() { extras.push(argv[i].view_of().to_vec()) }
+
+    if p.paths.is_empty() { fail bad("the following arguments are required: ${spec.positional}") }
+    if !extras.is_empty() {
+        let message = "unrecognized arguments:"
+        for e in extras {
+            message.push(" ")
+            message.push(tokq.pytext.show(e))
+        }
+        fail bad(message)
+    }
+    p
+}
+
+priv const METER_USAGE: str = """
+    usage: tokq [-h] [--tokenizer {auto,tiktoken,heuristic}] [--max-tokens N]
+                [--version]
+                FILE [FILE ...]
+
+    """
+
+priv const METER_ABOUT: str = """
+    token cost meter; also see `tokq dir` and `tokq lint`
+
+    positional arguments:
+      FILE                  files to meter, or - for stdin
+
+    options:
+      -h, --help            show this help message and exit
+      --tokenizer {auto,tiktoken,heuristic}
+                            token counting method (default: auto)
+      --max-tokens N        cap tokq's own output at roughly N tokens (default:
+                            2000, 0 = unbounded)
+      --version             show program's version number and exit
+
+    """
+
+priv const DIR_USAGE: str = """
+    usage: tokq dir [-h] [--top N] [--tokenizer {auto,tiktoken,heuristic}]
+                    [--max-tokens N] [--version]
+                    path
+
+    """
+
+priv const DIR_ABOUT: str = """
+    token-weighted tree, heaviest first
+
+    positional arguments:
+      path
+
+    options:
+      -h, --help            show this help message and exit
+      --top N               show at most N paths (default 40)
+      --tokenizer {auto,tiktoken,heuristic}
+                            token counting method (default: auto)
+      --max-tokens N        cap tokq's own output at roughly N tokens (default:
+                            2000, 0 = unbounded)
+      --version             show program's version number and exit
+
+    """
+
+priv const LINT_USAGE: str = """
+    usage: tokq lint [-h] [--threshold N] [--budget N]
+                     [--tokenizer {auto,tiktoken,heuristic}] [--max-tokens N]
+                     [--version]
+                     PATH [PATH ...]
+
+    """
+
+priv const LINT_ABOUT: str = """
+    flag context-wasteful content
+
+    positional arguments:
+      PATH
+
+    options:
+      -h, --help            show this help message and exit
+      --threshold N         tokens above which a file is 'big' (default 4000)
+      --budget N            exit nonzero if any PATH exceeds N tokens (off unless
+                            given; 0 fails any non-empty PATH)
+      --tokenizer {auto,tiktoken,heuristic}
+                            token counting method (default: auto)
+      --max-tokens N        cap tokq's own output at roughly N tokens (default:
+                            2000, 0 = unbounded)
+      --version             show program's version number and exit
+
+    """

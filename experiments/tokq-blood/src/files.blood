@@ -1,0 +1,181 @@
+/// Files and directories by raw path bytes, so names that aren't UTF-8 still work.
+namespace tokq.files
+
+pub const PROBE_BYTES: u64 = 8192
+
+/// Directories never worth descending into (shared suite convention).
+priv const SKIP_DIRS: [str; 22] = [
+    ".git", ".hg", ".svn", "node_modules", "dist", "build", "__pycache__", ".venv", "venv", ".tox",
+    ".repoindex", "target", ".next", ".nuxt", ".cache", "coverage", ".pytest_cache", ".mypy_cache",
+    ".ruff_cache", "vendor", ".idea", ".factbook",
+]
+
+/// The fallback estimate: `round(nbytes / 3.7)`.
+pub fn tokens_of(nbytes: u64) -> u64 {
+    std.f64.round_ties_even(nbytes.to_f64() / 3.7).to_u64()
+}
+
+/// A NUL, or more than 30% control bytes.
+pub fn looks_binary(probe: [u8]) -> bool {
+    if probe.is_empty() { return false }
+    let controls: u64 = 0
+    for b in probe {
+        if b == 0 { return true }
+        if (b < 32 && b != 9 && b != 10 && b != 13) || b == 127 { controls += 1 }
+    }
+    controls.to_f64() / probe.len().to_f64() > 0.30
+}
+
+pub fn is_dir(path: [u8]) -> bool needs { std.os.Libc } {
+    let .Some(st): Option<std.sys.CStat> = try std.os.stat_bytes(path) else { return false }
+    std.sys.stat_meta(st).kind == std.sys.FileKind.Dir
+}
+
+@derive(Copy)
+pub struct Metered {
+    size: u64,
+    tokens: u64,
+    binary: bool,
+}
+
+/// Reads `fd` until `buf` holds `want` bytes or the file ends.
+priv fn fill(fd: std.os.Fd, mut buf: std.bytes.Bytes, want: u64) needs { std.os.Libc } fails { std.os.Errno } {
+    while buf.len() < want {
+        if buf.read_from_fd_upto(fd, want - buf.len())? == 0 { break }
+    }
+}
+
+/// Estimates one file, leaving its first `sample` bytes in `buf`. A binary file stops at the
+/// probe.
+pub fn meter(path: [u8], sample: u64, mut buf: std.bytes.Bytes) -> Metered needs { std.os.Libc } fails { std.os.Errno } {
+    buf.clear()
+    let fd = std.os.open_bytes(path, std.os.O_RDONLY + std.os.O_CLOEXEC, 0)?
+    defer std.os.close_quiet(move fd)
+    let size = std.sys.stat_size(fd.fstat()?).to_u64()
+    fill(fd, mut buf, PROBE_BYTES)?
+    let binary = looks_binary(buf)
+    if !binary && sample > PROBE_BYTES && buf.len() == PROBE_BYTES { fill(fd, mut buf, sample)? }
+    Metered { size, tokens: tokens_of(size), binary }
+}
+
+pub struct Dir {
+    /// Relative to the root, with `/` at the end; empty for the root itself.
+    rel: Vec<u8>,
+    parent: u64,
+}
+
+pub struct File {
+    rel: Vec<u8>,
+    dir: u64,
+}
+
+/// A pruned, sorted walk. A directory always comes after its parent in `dirs`.
+pub struct Tree {
+    dirs: Vec<Dir>,
+    files: Vec<File>,
+}
+
+priv struct Name {
+    raw: Vec<u8>,
+    key: Vec<u8>,
+}
+
+priv struct Listing {
+    dirs: Vec<Name>,
+    files: Vec<Name>,
+}
+
+priv fn skipped(name: [u8]) -> bool {
+    for s in SKIP_DIRS {
+        if std.bytes.eq(s, name) { return true }
+    }
+    false
+}
+
+priv fn name_of(raw: [u8]) -> Name {
+    Name { raw: raw.to_vec(), key: tokq.pytext.key_of(raw) }
+}
+
+/// `root` joined to `rel` as `os.path.join` does.
+pub fn join(root: [u8], rel: [u8], mut out: std.bytes.Bytes) {
+    out.clear()
+    out.push_bytes(root)
+    if !rel.is_empty() && !std.bytes.ends_with(root, "/") { out.push_byte('/') }
+    out.push_bytes(rel)
+}
+
+/// One directory's subdirectories and files, sorted, without links or skipped directories.
+priv fn list(path: [u8], mut chunk: std.bytes.Bytes) -> Listing needs { std.os.Libc } fails { std.os.Errno } {
+    let out = Listing { dirs: [], files: [] }
+    let dir = std.os.DirFd.open_dir_bytes(path)?
+    defer dir.close_quiet()
+    let cursor = std.os.DirCursor.new()
+    while cursor.next(dir, mut chunk, 32768)? is .Some(e) {
+        let raw = chunk.view_of()[e.name_off..e.name_off + e.name_len]
+        let kind = e.dtype
+        if kind == 0 {
+            // The filesystem didn't say; ask for this entry (256 = AT_SYMLINK_NOFOLLOW).
+            let st: Option<std.sys.CStat> = try dir.fstatat_bytes(raw, 256)
+            let .Some(found) = st else { continue }
+            kind = match std.sys.stat_meta(found).kind { .Dir => 4, .Symlink => 10, _ => 8 }
+        }
+        if kind == 4 {
+            if !skipped(raw) { out.dirs.push(name_of(raw)) }
+        } else if kind != 10 {
+            out.files.push(name_of(raw))
+        }
+    }
+    out.dirs.sort_by { a, b => std.bytes.cmp(a.key, b.key) }
+    out.files.sort_by { a, b => std.bytes.cmp(a.key, b.key) }
+    out
+}
+
+/// Every file under `root`: a directory's files first, then its subdirectories in order. A
+/// directory that can't be listed is skipped.
+pub fn walk(root: [u8]) -> Tree needs { std.os.Libc } {
+    let tree = Tree { dirs: [Dir { rel: [], parent: 0 }], files: [] }
+    let stack: Vec<u64> = [0]
+    let path = std.bytes.Bytes.new()
+    let chunk = std.bytes.Bytes.with_capacity(32768)
+    while !stack.is_empty() {
+        let at = stack.pop() ?? 0
+        join(root, tree.dirs[at].rel, mut path)
+        let found: Option<Listing> = try list(path, mut chunk)
+        let .Some(here) = found else { continue }
+        for f in here.files {
+            let rel = tree.dirs[at].rel.clone()
+            rel.push_bytes(f.raw)
+            tree.files.push(File { rel, dir: at })
+        }
+        let first = tree.dirs.len()
+        for d in here.dirs {
+            let rel = tree.dirs[at].rel.clone()
+            rel.push_bytes(d.raw)
+            rel.push('/')
+            tree.dirs.push(Dir { rel, parent: at })
+        }
+        let next = tree.dirs.len()
+        while next > first {
+            next -= 1
+            stack.push(next)
+        }
+    }
+    tree
+}
+
+test "estimates round like Python" {
+    assert tokens_of(0) == 0
+    assert tokens_of(100) == 27
+    assert tokens_of(1201) == 325
+}
+
+test "binary rule" {
+    assert !looks_binary("")
+    assert !looks_binary("plain\ttext\r\n")
+    let nul: Vec<u8> = ['a', 0]
+    assert looks_binary(nul)
+    let at_limit: Vec<u8> = [1, 1, 1, 'a', 'a', 'a', 'a', 'a', 'a', 'a']
+    assert !looks_binary(at_limit)
+    let over: Vec<u8> = [1, 1, 1, 127, 'a', 'a', 'a', 'a', 'a', 'a']
+    assert looks_binary(over)
+}
